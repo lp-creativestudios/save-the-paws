@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  @media (max-width: 767px) {
+    html {
+      scroll-snap-type: y proximity;
+    }
+  }
+
+  h1, h2, h3, .font-serif-display {
+    font-family: 'Tahoma', sans-serif;
+  }
+}
+
+/* 3D Flip Card Utilities */
+.perspective-1200 {
+  perspective: 1200px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Brand Ticker Marquee */
+@keyframes brand-ticker {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.animate-brand-ticker {
+  display: flex;
+  width: max-content;
+  animation: brand-ticker 34s linear infinite;
+}
+
+.animate-brand-ticker:hover {
+  animation-play-state: paused;
+}
+
+/* 3D Interactive Review Book */
+.book-stage {
+  perspective: 2200px;
+}
+
+.book-cover-3d {
+  transform-style: preserve-3d;
+  transform-origin: left center;
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.book-leaf-3d {
+  transform-style: preserve-3d;
+  transform-origin: left center;
+  transition: transform 0.85s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.embossed-foil {
+  color: #E5B84B;
+  text-shadow:
+    0 1px 0 rgba(255, 240, 180, 0.35),
+    0 -1px 1px rgba(0, 0, 0, 0.9),
+    0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+/* Subtle custom scrollbar for store / modals */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-brand-ticker {
+    animation: none;
+  }
+  .book-cover-3d,
+  .book-leaf-3d {
+    transition-duration: 0.01ms !important;
+  }
+}
