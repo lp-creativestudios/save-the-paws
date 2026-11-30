@@ -1,4 +1,5 @@
 import type { StoreProduct } from '../data/storeData';
+import { isSafeImageUrl } from './storage';
 
 export interface DiscountOffer {
   id: string;
@@ -45,7 +46,7 @@ export function createDefaultOffers(nowMs = Date.now()): DiscountOffer[] {
         'whiskas-ocean-fish-adult',
         'pedigree-dentastix-large',
       ],
-      image: '/assets/aistudio/Grooming_73e02d94.png',
+      image: '/assets/aistudio/Grooming_73e02d94.webp',
       validFrom: toDatetimeLocalString(start),
       validTo: toDatetimeLocalString(end),
       isActive: true,
@@ -127,7 +128,7 @@ export function sanitizeStoredOffers(raw: unknown): DiscountOffer[] {
         productIds: Array.isArray(item.productIds)
           ? item.productIds.filter((id): id is string => typeof id === 'string')
           : [],
-        image: typeof item.image === 'string' ? item.image : '',
+        image: isSafeImageUrl(item.image) ? item.image.trim() : '',
         validFrom:
           typeof item.validFrom === 'string' && item.validFrom
             ? item.validFrom
@@ -192,4 +193,16 @@ export function applyActiveOfferToResolvedProduct(
     },
     appliedOffer: activeOffer,
   };
+}
+
+export function validateOfferDates(validFrom: string, validTo: string): string | null {
+  const fromMs = Date.parse(validFrom);
+  const toMs = Date.parse(validTo);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) {
+    return 'Please select valid start and end dates for this offer.';
+  }
+  if (toMs <= fromMs) {
+    return 'Offer end date ("Valid To") must be later than the start date ("Valid From").';
+  }
+  return null;
 }

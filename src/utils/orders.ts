@@ -1,4 +1,5 @@
 import { type CartItem, type CartTotals } from './cart';
+import { sanitizeStoredOrders } from './storage';
 
 export interface PickupOrder {
   orderId: string;
@@ -26,7 +27,7 @@ export function generateUniqueOrderId(): string {
 export function getSavedPickupOrders(): PickupOrder[] {
   try {
     const saved = window.localStorage.getItem(ORDERS_STORAGE_KEY);
-    return saved ? (JSON.parse(saved) as PickupOrder[]) : [];
+    return saved ? sanitizeStoredOrders(JSON.parse(saved)) : [];
   } catch {
     return [];
   }

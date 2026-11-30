@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CLINIC_SERVICES, type ClinicService, type ServiceId } from './data/clinicData';
+import { DEFAULT_COUPONS, type CouponCode } from './data/promotions';
 import { STORE_PRODUCTS, type StoreProduct } from './data/storeData';
 import {
   addToCart,
@@ -17,26 +18,75 @@ import {
   selectPopupOffer,
   type DiscountOffer,
 } from './utils/offers';
+import {
+  sanitizeStoredCart,
+  sanitizeStoredCoupons,
+  sanitizeStoredServices,
+} from './utils/storage';
+import {
+  computeDeletedDefaultIds,
+  loadProductsFromIndexedDb,
+  mergeMissingDefaultProducts,
+  resolvePersistedProducts,
+  saveProductsToIndexedDb,
+} from './utils/productStorage';
 import { Header, type AppPage } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { ServicesCarouselSection } from './components/ServicesCarouselSection';
 import { StorePreviewSection } from './components/StorePreviewSection';
 import { AboutSection } from './components/AboutSection';
 import { ReviewsBookSection } from './components/ReviewsBookSection';
-import { ServicesPage } from './components/ServicesPage';
-import { StorePage } from './components/StorePage';
-import { BlogPage } from './components/BlogPage';
-import { AdminPage } from './components/AdminPage';
-import { BookingModal } from './components/BookingModal';
-import { CartDrawer } from './components/CartDrawer';
-import { PromoOfferPopup } from './components/PromoOfferPopup';
 import { Footer } from './components/Footer';
+
+const ServicesPage = lazy(() =>
+  import('./components/ServicesPage').then((m) => ({ default: m.ServicesPage }))
+);
+const StorePage = lazy(() =>
+  import('./components/StorePage').then((m) => ({ default: m.StorePage }))
+);
+const BlogPage = lazy(() =>
+  import('./components/BlogPage').then((m) => ({ default: m.BlogPage }))
+);
+const AdminPage = lazy(() =>
+  import('./components/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
+const BookingModal = lazy(() =>
+  import('./components/BookingModal').then((m) => ({ default: m.BookingModal }))
+);
+const CartDrawer = lazy(() =>
+  import('./components/CartDrawer').then((m) => ({ default: m.CartDrawer }))
+);
+const PromoOfferPopup = lazy(() =>
+  import('./components/PromoOfferPopup').then((m) => ({ default: m.PromoOfferPopup }))
+);
+
+const PageLoadingFallback = () => (
+  <div className="flex-1 min-h-[60vh] bg-[#09090B] flex items-center justify-center">
+    <div className="h-7 w-7 rounded-full border-2 border-[#D4AF37]/30 border-t-[#E5B84B] animate-spin" />
+  </div>
+);
 
 const CART_STORAGE_KEY = 'save_the_paws_cart_v1';
 const PRODUCTS_STORAGE_KEY = 'save_the_paws_products_v1';
+const PRODUCTS_META_KEY = 'save_the_paws_products_meta_v1';
+const DELETED_DEFAULT_PRODUCTS_KEY = 'save_the_paws_deleted_product_ids_v1';
 const SERVICES_STORAGE_KEY = 'save_the_paws_services_v1';
 const OFFERS_STORAGE_KEY = 'save_the_paws_offers_v1';
+const COUPONS_STORAGE_KEY = 'save_the_paws_coupons_v1';
 const DISMISSED_OFFER_KEY = 'stp_dismissed_offer_sig';
+
+function readDeletedDefaultProductIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(DELETED_DEFAULT_PRODUCTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
   const [initialProductId, setInitialProductId] = useState<string | null>(() => {
@@ -53,34 +103,78 @@ export default function App() {
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<ServiceId>('general-consultation');
   const [cartOpen, setCartOpen] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
 
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
     try {
       const saved = window.localStorage.getItem(CART_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+      return saved ? sanitizeStoredCart(JSON.parse(saved)) : [];
     } catch {
       return [];
     }
   });
 
-  const [products, setProducts] = useState<StoreProduct[]>(() => {
+  const productsUserEditedRef = useRef(false);
+  const productsNeedsPersistRef = useRef(false);
+  const productsHydratedRef = useRef(false);
+  const deletedDefaultIdsRef = useRef<string[]>(
+    typeof window !== 'undefined' ? readDeletedDefaultProductIds() : []
+  );
+
+  const [products, setProductsState] = useState<StoreProduct[]>(() => {
     try {
       const saved = window.localStorage.getItem(PRODUCTS_STORAGE_KEY);
       if (!saved) return STORE_PRODUCTS;
       const parsed = JSON.parse(saved) as StoreProduct[];
-      return Array.isArray(parsed) && parsed.length > 0
-        ? sanitizeStoredProducts(parsed, STORE_PRODUCTS)
-        : STORE_PRODUCTS;
+      if (!Array.isArray(parsed) || parsed.length === 0) return STORE_PRODUCTS;
+      const sanitized = sanitizeStoredProducts(parsed, STORE_PRODUCTS);
+      const merged = mergeMissingDefaultProducts(
+        sanitized,
+        STORE_PRODUCTS,
+        deletedDefaultIdsRef.current
+      );
+      if (merged.length > sanitized.length) {
+        // Mark for persistence once IndexedDB hydration completes so stale snapshots self-heal
+        productsNeedsPersistRef.current = true;
+      }
+      return merged;
     } catch {
       return STORE_PRODUCTS;
     }
   });
 
+  const setProducts = useCallback(
+    (next: StoreProduct[] | ((prev: StoreProduct[]) => StoreProduct[])) => {
+      productsUserEditedRef.current = true;
+      productsNeedsPersistRef.current = true;
+      setProductsState((prev) => {
+        const resolvedNext = typeof next === 'function' ? next(prev) : next;
+        const nextDeleted = computeDeletedDefaultIds(
+          prev,
+          resolvedNext,
+          STORE_PRODUCTS,
+          deletedDefaultIdsRef.current
+        );
+        deletedDefaultIdsRef.current = nextDeleted;
+        try {
+          window.localStorage.setItem(
+            DELETED_DEFAULT_PRODUCTS_KEY,
+            JSON.stringify(nextDeleted)
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+        return resolvedNext;
+      });
+    },
+    []
+  );
+
   const [services, setServices] = useState<ClinicService[]>(() => {
     try {
       const saved = window.localStorage.getItem(SERVICES_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as ClinicService[]) : CLINIC_SERVICES;
+      return saved ? sanitizeStoredServices(JSON.parse(saved), CLINIC_SERVICES) : CLINIC_SERVICES;
     } catch {
       return CLINIC_SERVICES;
     }
@@ -93,6 +187,16 @@ export default function App() {
       return sanitizeStoredOffers(JSON.parse(saved));
     } catch {
       return createDefaultOffers();
+    }
+  });
+
+  const [coupons, setCoupons] = useState<CouponCode[]>(() => {
+    try {
+      const saved = window.localStorage.getItem(COUPONS_STORAGE_KEY);
+      if (!saved) return DEFAULT_COUPONS;
+      return sanitizeStoredCoupons(JSON.parse(saved), DEFAULT_COUPONS);
+    } catch {
+      return DEFAULT_COUPONS;
     }
   });
 
@@ -115,11 +219,75 @@ export default function App() {
   }, [cartItems]);
 
   useEffect(() => {
+    let cancelled = false;
+    void loadProductsFromIndexedDb().then((idbEnvelope) => {
+      if (cancelled || productsUserEditedRef.current) {
+        productsHydratedRef.current = true;
+        return;
+      }
+      productsHydratedRef.current = true;
+
+      if (!idbEnvelope) {
+        if (productsNeedsPersistRef.current) {
+          setProductsState((prev) => [...prev]);
+        }
+        return;
+      }
+
+      let localProducts: StoreProduct[] | null = null;
+      let localUpdatedAt = 0;
+      try {
+        const rawLocal = window.localStorage.getItem(PRODUCTS_STORAGE_KEY);
+        if (rawLocal) {
+          const parsed = JSON.parse(rawLocal) as StoreProduct[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            localProducts = parsed;
+          }
+        }
+        const rawMeta = window.localStorage.getItem(PRODUCTS_META_KEY);
+        if (rawMeta) {
+          const meta = JSON.parse(rawMeta) as { updatedAt?: number };
+          if (typeof meta?.updatedAt === 'number') {
+            localUpdatedAt = meta.updatedAt;
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+
+      const resolved = resolvePersistedProducts(
+        localProducts,
+        idbEnvelope.products,
+        STORE_PRODUCTS,
+        localUpdatedAt,
+        idbEnvelope.updatedAt,
+        deletedDefaultIdsRef.current
+      );
+      if (
+        resolved.length > idbEnvelope.products.length ||
+        (localProducts && resolved.length > localProducts.length)
+      ) {
+        productsNeedsPersistRef.current = true;
+      }
+      setProductsState(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!productsNeedsPersistRef.current) return;
+    if (!productsHydratedRef.current && !productsUserEditedRef.current) return;
+    productsNeedsPersistRef.current = false;
+    const updatedAt = Date.now();
     try {
       window.localStorage.setItem(PRODUCTS_STORAGE_KEY, JSON.stringify(products));
+      window.localStorage.setItem(PRODUCTS_META_KEY, JSON.stringify({ updatedAt }));
     } catch {
-      // ignore
+      // localStorage 5MB quota exceeded — IndexedDB below preserves full catalog safely
     }
+    void saveProductsToIndexedDb(products, updatedAt);
   }, [products]);
 
   useEffect(() => {
@@ -139,12 +307,20 @@ export default function App() {
   }, [offers]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(COUPONS_STORAGE_KEY, JSON.stringify(coupons));
+    } catch {
+      // ignore
+    }
+  }, [coupons]);
+
+  useEffect(() => {
     if (offers.length === 0) return;
     const timer = window.setInterval(() => setOfferClockMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [offers.length]);
 
-  const { itemCount } = calculateCartTotals(cartItems);
+  const { itemCount } = calculateCartTotals(cartItems, '', coupons, 'pickup');
   const popupOffer = selectPopupOffer(offers, offerClockMs);
   const isPromoPopupOpen =
     activePage === 'home' &&
@@ -165,7 +341,7 @@ export default function App() {
   const handleShopOfferFromPopup = (offer: DiscountOffer) => {
     handleDismissPromoPopup();
     setActiveOfferFilterId(offer.id);
-    handleNavigatePage('store');
+    handleNavigatePage('store', undefined, undefined, true);
   };
 
   useEffect(() => {
@@ -206,10 +382,18 @@ export default function App() {
     }
   }, [activePage]);
 
-  const handleNavigatePage = (page: AppPage, sectionId?: string, productId?: string) => {
+  const handleNavigatePage = (
+    page: AppPage,
+    sectionId?: string,
+    productId?: string,
+    preserveOfferFilter = false
+  ) => {
     if (scrollTimerRef.current !== null) {
       window.clearTimeout(scrollTimerRef.current);
       scrollTimerRef.current = null;
+    }
+    if (page === 'store' && !preserveOfferFilter) {
+      setActiveOfferFilterId(null);
     }
     if (page === 'store' && productId) {
       setInitialProductId(productId);
@@ -251,6 +435,14 @@ export default function App() {
     setCartItems([]);
   };
 
+  const handleClearOfferFilter = useCallback(() => {
+    setActiveOfferFilterId(null);
+  }, []);
+
+  const handleClearInitialProduct = useCallback(() => {
+    setInitialProductId(null);
+  }, []);
+
   return (
     <>
       <div
@@ -272,6 +464,7 @@ export default function App() {
             />
 
             <ServicesCarouselSection
+              services={services}
               onBookService={(serviceId) => handleOpenBooking(serviceId)}
               onViewServices={() => handleNavigatePage('services')}
             />
@@ -279,6 +472,7 @@ export default function App() {
             <StorePreviewSection
               products={products}
               offers={offers}
+              nowMs={offerClockMs}
               onAddToCart={handleAddToCart}
               onOpenStore={(productId) => handleNavigatePage('store', undefined, productId)}
             />
@@ -290,74 +484,100 @@ export default function App() {
         )}
 
         {activePage === 'services' && (
-          <ServicesPage
-            services={services}
-            onBackHome={() => handleNavigatePage('home', 'services')}
-            onBookService={(serviceId) => handleOpenBooking(serviceId)}
-            onOpenStore={() => handleNavigatePage('store')}
-          />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <ServicesPage
+              services={services}
+              onBackHome={() => handleNavigatePage('home', 'services')}
+              onBookService={(serviceId) => handleOpenBooking(serviceId)}
+              onOpenStore={() => handleNavigatePage('store')}
+            />
+          </Suspense>
         )}
 
         {activePage === 'store' && (
-          <StorePage
-            products={products}
-            offers={offers}
-            activeOfferFilterId={activeOfferFilterId}
-            onClearOfferFilter={() => setActiveOfferFilterId(null)}
-            initialProductId={initialProductId}
-            onClearInitialProduct={() => setInitialProductId(null)}
-            onBackHome={() => handleNavigatePage('home', 'store')}
-            onAddToCart={handleAddToCart}
-            cartCount={itemCount}
-            onOpenCart={() => setCartOpen(true)}
-          />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <StorePage
+              products={products}
+              offers={offers}
+              activeOfferFilterId={activeOfferFilterId}
+              onClearOfferFilter={handleClearOfferFilter}
+              initialProductId={initialProductId}
+              onClearInitialProduct={handleClearInitialProduct}
+              onBackHome={() => handleNavigatePage('home', 'store')}
+              onAddToCart={handleAddToCart}
+              cartCount={itemCount}
+              onOpenCart={() => setCartOpen(true)}
+            />
+          </Suspense>
         )}
 
         {activePage === 'blog' && (
-          <BlogPage
-            onBackHome={() => handleNavigatePage('home', 'top')}
-            onBookService={() => handleOpenBooking('general-consultation')}
-          />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <BlogPage
+              onBackHome={() => handleNavigatePage('home', 'top')}
+              onBookService={() => handleOpenBooking('general-consultation')}
+            />
+          </Suspense>
         )}
 
         {activePage === 'admin' && (
-          <AdminPage
-            products={products}
-            onUpdateProducts={setProducts}
-            services={services}
-            onUpdateServices={setServices}
-            offers={offers}
-            onUpdateOffers={setOffers}
-            onBackHome={() => handleNavigatePage('home', 'top')}
-          />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <AdminPage
+              adminToken={adminToken}
+              onAdminTokenChange={setAdminToken}
+              products={products}
+              onUpdateProducts={setProducts}
+              services={services}
+              onUpdateServices={setServices}
+              offers={offers}
+              onUpdateOffers={setOffers}
+              coupons={coupons}
+              onUpdateCoupons={setCoupons}
+              onBackHome={() => handleNavigatePage('home', 'top')}
+            />
+          </Suspense>
         )}
 
         {activePage !== 'admin' && <Footer onNavigatePage={handleNavigatePage} />}
       </div>
 
-      <PromoOfferPopup
-        offer={popupOffer}
-        products={products}
-        isOpen={isPromoPopupOpen}
-        onClose={handleDismissPromoPopup}
-        onShopOffer={handleShopOfferFromPopup}
-      />
+      {isPromoPopupOpen && (
+        <Suspense fallback={null}>
+          <PromoOfferPopup
+            offer={popupOffer}
+            products={products}
+            isOpen={isPromoPopupOpen}
+            onClose={handleDismissPromoPopup}
+            onShopOffer={handleShopOfferFromPopup}
+          />
+        </Suspense>
+      )}
 
-      <BookingModal
-        isOpen={bookingModalOpen}
-        initialServiceId={selectedServiceId}
-        onClose={() => setBookingModalOpen(false)}
-      />
+      {bookingModalOpen && (
+        <Suspense fallback={null}>
+          <BookingModal
+            isOpen={bookingModalOpen}
+            initialServiceId={selectedServiceId}
+            services={services}
+            onClose={() => setBookingModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <CartDrawer
-        isOpen={cartOpen}
-        items={cartItems}
-        onClose={() => setCartOpen(false)}
-        onUpdateQuantity={handleUpdateCartQuantity}
-        onRemoveItem={handleRemoveCartItem}
-        onClearCart={handleClearCart}
-        onBrowseStore={() => handleNavigatePage('store')}
-      />
+      {cartOpen && (
+        <Suspense fallback={null}>
+          <CartDrawer
+            isOpen={cartOpen}
+            items={cartItems}
+            coupons={coupons}
+            onClose={() => setCartOpen(false)}
+            onUpdateQuantity={handleUpdateCartQuantity}
+            onRemoveItem={handleRemoveCartItem}
+            onClearCart={handleClearCart}
+            onBrowseStore={() => handleNavigatePage('store')}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

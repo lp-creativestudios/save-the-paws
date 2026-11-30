@@ -1,8 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { ArrowLeft, Check, Clock, Phone, Stethoscope } from 'lucide-react';
 import { CLINIC_INFO, CLINIC_SERVICES, type ClinicService, type ServiceId } from '../data/clinicData';
 import { PeekingKittenButton } from './PeekingKittenButton';
-import { PersianCatStage } from './PersianCatStage';
 
 interface ServicesPageProps {
   services?: ClinicService[];
@@ -17,16 +16,17 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
   onBookService,
   onOpenStore,
 }) => {
-  const servicesPageRef = useRef<HTMLElement | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   return (
-    <main ref={servicesPageRef} className="relative bg-[#09090B] min-h-[80vh] overflow-hidden">
+    <main className="relative bg-[#09090B] min-h-[80vh] overflow-hidden">
       {/* Store Front Background Image */}
       <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden flex items-center justify-center" aria-hidden="true">
         <img
-          src="/assets/aistudio/Store_front_8e2f20e2.png"
+          src="/assets/aistudio/Store_front_8e2f20e2.webp"
           alt="Save The Paws Store Front"
+          loading="lazy"
+          decoding="async"
           className="h-full w-full object-contain opacity-30 md:opacity-40"
         />
         <div className="absolute inset-0 bg-[#09090B]/82" />
@@ -84,6 +84,8 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
                     <img
                       src={service.image}
                       alt={service.name}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setBrokenImages((prev) => ({ ...prev, [service.id]: true }))
@@ -156,8 +158,6 @@ export const ServicesPage: React.FC<ServicesPageProps> = ({
           </p>
         </div>
       </div>
-
-      <PersianCatStage sectionRef={servicesPageRef} targetSelector='[data-testid="services-header-box"]' />
     </main>
   );
 };

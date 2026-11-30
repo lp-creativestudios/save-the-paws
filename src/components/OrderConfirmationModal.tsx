@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Copy, MapPin, X } from 'lucide-react';
 import { CLINIC_INFO } from '../data/clinicData';
 import { formatInr } from '../utils/cart';
@@ -19,12 +19,27 @@ export const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !order) return null;
 
-  const handleCopyId = () => {
-    navigator.clipboard.writeText(order.orderId);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const handleCopyId = async () => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(order.orderId);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2500);
+      }
+    } catch {
+      // Clipboard API may be restricted inside sandboxed iframes
+    }
   };
 
   return (
@@ -118,10 +133,16 @@ export const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
             </div>
             {order.totals.discountAmount > 0 && (
               <div className="flex justify-between text-[#A7E6BA]">
-                <span>Discount</span>
+                <span>{order.totals.appliedPromo ? `Discount (${order.totals.appliedPromo})` : 'Discount'}</span>
                 <span className="tabular-nums font-medium">-{formatInr(order.totals.discountAmount)}</span>
               </div>
             )}
+            <div className="flex justify-between">
+              <span>Store Pickup</span>
+              <span className="tabular-nums font-medium text-[#A7E6BA]">
+                {order.totals.deliveryFee > 0 ? formatInr(order.totals.deliveryFee) : 'Free'}
+              </span>
+            </div>
             <div className="flex justify-between border-t border-[#D4AF37]/20 pt-2 text-sm font-semibold text-[#F4D57B]">
               <span>Total Payable at Store</span>
               <span className="tabular-nums">{formatInr(order.totals.total)}</span>

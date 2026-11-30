@@ -47,6 +47,7 @@ export const BrandLogoMark: React.FC<{ brandName: string }> = ({ brandName }) =>
         </svg>
       );
 
+    case 'Farmina':
     case 'Farmina N&D':
       return (
         <svg width="160" height="44" viewBox="0 0 160 44" role="img" aria-label="Farmina N&D" className="h-9 w-auto">
@@ -149,6 +150,32 @@ export const BrandLogoMark: React.FC<{ brandName: string }> = ({ brandName }) =>
         </svg>
       );
 
+    case 'Purina':
+      return (
+        <svg width="146" height="44" viewBox="0 0 146 44" role="img" aria-label="Purina" className="h-9 w-auto">
+          <rect x="8" y="12" width="8" height="8" fill="#E11D48" />
+          <rect x="18" y="12" width="8" height="8" fill="#FAF5E8" />
+          <rect x="8" y="22" width="8" height="8" fill="#FAF5E8" />
+          <rect x="18" y="22" width="8" height="8" fill="#E11D48" />
+          <text x="34" y="27" fill="#FAF5E8" fontFamily="system-ui, sans-serif" fontWeight="900" fontSize="18" letterSpacing="1.6">
+            PURINA
+          </text>
+        </svg>
+      );
+
+    case 'Bark Butler':
+      return (
+        <svg width="166" height="44" viewBox="0 0 166 44" role="img" aria-label="Bark Butler" className="h-9 w-auto">
+          <circle cx="19" cy="22" r="10" fill="#E5B84B" />
+          <circle cx="16" cy="18" r="2" fill="#09090B" />
+          <circle cx="22" cy="18" r="2" fill="#09090B" />
+          <ellipse cx="19" cy="24" rx="4" ry="3" fill="#09090B" />
+          <text x="36" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="16" letterSpacing="0.8">
+            BARK BUTLER
+          </text>
+        </svg>
+      );
+
     default:
       return (
         <svg width="166" height="44" viewBox="0 0 166 44" role="img" aria-label={brandName} className="h-9 w-auto">
@@ -156,8 +183,8 @@ export const BrandLogoMark: React.FC<{ brandName: string }> = ({ brandName }) =>
           <circle cx="16" cy="18" r="2" fill="#09090B" />
           <circle cx="22" cy="18" r="2" fill="#09090B" />
           <ellipse cx="19" cy="24" rx="4" ry="3" fill="#09090B" />
-          <text x="36" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="16" letterSpacing="0.8">
-            BARK BUTLER
+          <text x="36" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="15" letterSpacing="0.8">
+            {brandName.toUpperCase()}
           </text>
         </svg>
       );

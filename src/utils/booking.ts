@@ -1,4 +1,4 @@
-import { CLINIC_SERVICES, type ServiceId } from '../data/clinicData';
+import { CLINIC_SERVICES, type ClinicService, type ServiceId } from '../data/clinicData';
 
 export interface BookingFormInput {
   service: ServiceId;
@@ -54,11 +54,13 @@ export function getTodayIsoDate(now = new Date()): string {
 
 export function validateBookingForm(
   input: BookingFormInput,
-  todayIso = getTodayIsoDate()
+  todayIso = getTodayIsoDate(),
+  services: ClinicService[] = CLINIC_SERVICES
 ): BookingValidationResult {
   const errors: Partial<Record<keyof BookingFormInput, string>> = {};
 
-  const validServiceIds = new Set(CLINIC_SERVICES.map((s) => s.id));
+  const activeServices = services.length > 0 ? services : CLINIC_SERVICES;
+  const validServiceIds = new Set(activeServices.map((s) => s.id));
   if (!validServiceIds.has(input.service)) {
     errors.service = 'Please choose a clinic service.';
   }
@@ -95,9 +97,11 @@ export function validateBookingForm(
 }
 
 export function createBookingConfirmation(
-  input: BookingFormInput
+  input: BookingFormInput,
+  services: ClinicService[] = CLINIC_SERVICES
 ): BookingConfirmation {
-  const serviceObj = CLINIC_SERVICES.find((s) => s.id === input.service);
+  const activeServices = services.length > 0 ? services : CLINIC_SERVICES;
+  const serviceObj = activeServices.find((s) => s.id === input.service);
   const randomDigits = Math.floor(1000 + Math.random() * 9000);
   return {
     referenceCode: `STP-${randomDigits}`,

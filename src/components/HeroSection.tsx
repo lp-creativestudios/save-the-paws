@@ -24,6 +24,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           <img
             src={CLINIC_INFO.heroImage}
             alt="Veterinarian gently examining a golden retriever dog and ginger cat at Save The Paws clinic"
+            fetchPriority="high"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setHeroImgFailed(true)}
             className="absolute inset-0 h-full w-full object-cover object-[75%_center] md:object-right opacity-95 md:opacity-88"

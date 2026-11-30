@@ -80,7 +80,7 @@ export function createDefaultOffers(nowMs = Date.now()): PromoOffer[] {
       discountPercent: 15,
       details:
         'Flat 15% extra savings on top vet-approved Drools, Farmina & Me-O nutrition packs for puppies, kittens & adults.',
-      image: '/assets/aistudio/Store_front_8e2f20e2.png',
+      image: '/assets/aistudio/Store_front_8e2f20e2.webp',
       productIds: [
         'drools-puppy-chicken-egg',
         'farmina-nd-puppy-chicken',

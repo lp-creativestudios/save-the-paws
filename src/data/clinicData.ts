@@ -65,7 +65,7 @@ export const CLINIC_INFO = {
     'https://www.google.com/maps/place/Save+the+paws/@22.5154993,88.2685218,17z/data=!3m1!4b1!4m6!3m5!1s0x3a027baad539b6a1:0x5ac7be0723e65f61!8m2!3d22.5154993!4d88.2711021!16s%2Fg%2F11vj90dtcg?entry=ttu&g_ep=EgoyMDI2MTEyMi4wIKXMDSoASAFQAw%3D%3D',
   mapEmbedUrl:
     'https://www.google.com/maps?q=22.5154993,88.2711021&z=16&output=embed',
-  heroImage: '/assets/aistudio/Hero_Banner_1635dacb.png',
+  heroImage: '/assets/aistudio/Hero_Banner_1635dacb.webp',
   founder: {
     name: 'Save The Paws Founder & Veterinary Team',
     role: 'Clinic Director & Lead Veterinary Care · Santoshpur, Kolkata',
@@ -117,7 +117,7 @@ export const CLINIC_SERVICES: ClinicService[] = [
       'Personalized diet & lifestyle chart',
       'Follow-up recovery guidance',
     ],
-    image: '/assets/aistudio/General_Consultation_83a002be.png',
+    image: '/assets/aistudio/General_Consultation_83a002be.webp',
     iconKey: 'general-consultation',
   },
   {
@@ -135,7 +135,7 @@ export const CLINIC_SERVICES: ClinicService[] = [
       'Official stamped vaccination booklet',
       'Post-shot comfort monitoring',
     ],
-    image: '/assets/aistudio/Vaccination_ab75cd41.png',
+    image: '/assets/aistudio/Vaccination_ab75cd41.webp',
     iconKey: 'vaccination',
   },
   {
@@ -153,7 +153,7 @@ export const CLINIC_SERVICES: ClinicService[] = [
       'Tick & flea prevention planning',
       'Gut-friendly probiotic advice',
     ],
-    image: '/assets/aistudio/Deworming_bfe52c46.png',
+    image: '/assets/aistudio/Deworming_bfe52c46.webp',
     iconKey: 'deworming',
   },
   {
@@ -171,7 +171,7 @@ export const CLINIC_SERVICES: ClinicService[] = [
       'Nail clipping & paw balm care',
       'Ear cleaning & sanitary trim',
     ],
-    image: '/assets/aistudio/Grooming_73e02d94.png',
+    image: '/assets/aistudio/Grooming_73e02d94.webp',
     iconKey: 'grooming',
   },
   {
@@ -207,7 +207,7 @@ export const CLINIC_SERVICES: ClinicService[] = [
       'Daily photo updates for pet parents',
       '24/7 clinical supervision protocol',
     ],
-    image: '/assets/aistudio/Temporary_Stay_7ed810a9.png',
+    image: '/assets/aistudio/Temporary_Stay_7ed810a9.webp',
     iconKey: 'boarding',
   },
 ];

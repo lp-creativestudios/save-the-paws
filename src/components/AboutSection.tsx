@@ -1,18 +1,15 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Clock, ExternalLink, Mail, MapPin, Phone, Star } from 'lucide-react';
 import { CLINIC_INFO } from '../data/clinicData';
 import { BrandLogo } from './BrandLogo';
-import { PersianCatStage } from './PersianCatStage';
 
 export const AboutSection: React.FC = () => {
-  const sectionRef = useRef<HTMLElement | null>(null);
   const [founderImgFailed, setFounderImgFailed] = useState(false);
 
   return (
     <section
       id="about"
-      ref={sectionRef}
-      className="relative overflow-hidden border-t border-[#D4AF37]/20 bg-[#0E0E12] min-h-[calc(100svh-48px)] md:min-h-0 flex flex-col justify-start md:justify-center pt-4 pb-16 md:pt-20 md:pb-32 max-md:snap-start max-md:scroll-mt-[48px]"
+      className="relative overflow-hidden border-t border-[#D4AF37]/20 bg-[#0E0E12] min-h-[calc(100svh-48px)] md:min-h-0 flex flex-col justify-start md:justify-center pt-4 pb-16 md:pt-20 md:pb-24 max-md:snap-start max-md:scroll-mt-[48px]"
     >
       <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
         <div
@@ -104,6 +101,8 @@ export const AboutSection: React.FC = () => {
                     <img
                       src={CLINIC_INFO.founder.image}
                       alt={CLINIC_INFO.founder.name}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() => setFounderImgFailed(true)}
                       className="h-full w-full object-cover"
@@ -185,8 +184,6 @@ export const AboutSection: React.FC = () => {
           </div>
         </div>
       </div>
-
-      <PersianCatStage sectionRef={sectionRef} targetSelector='[data-testid="about-info-card"]' />
     </section>
   );
 };

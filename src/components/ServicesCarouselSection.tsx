@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Stethoscope,
   Syringe,
@@ -11,6 +11,7 @@ import { CLINIC_SERVICES, type ClinicService, type ServiceId } from '../data/cli
 import { PeekingKittenButton } from './PeekingKittenButton';
 
 interface ServicesCarouselSectionProps {
+  services?: ClinicService[];
   onBookService: (serviceId: ServiceId) => void;
   onViewServices: () => void;
 }
@@ -24,26 +25,31 @@ const SERVICE_ICONS: Record<ServiceId, React.ComponentType<{ className?: string 
   boarding: Home,
 };
 
-// Triple the list for seamless continuous horizontal scrolling
-const LOOP_ITEMS = [
-  ...CLINIC_SERVICES.map((s, idx) => ({ service: s, loopKey: `a-${idx}-${s.id}` })),
-  ...CLINIC_SERVICES.map((s, idx) => ({ service: s, loopKey: `b-${idx}-${s.id}` })),
-  ...CLINIC_SERVICES.map((s, idx) => ({ service: s, loopKey: `c-${idx}-${s.id}` })),
-];
-
-function extractServiceIdFromKey(key: string | null): ServiceId {
-  if (!key) return 'vaccination';
-  const match = CLINIC_SERVICES.find((s) => key.endsWith(`-${s.id}`));
-  return match ? match.id : 'vaccination';
+function extractServiceIdFromKey(key: string | null, services: ClinicService[]): ServiceId {
+  if (!key) return services[0]?.id ?? 'vaccination';
+  const match = services.find((s) => key.endsWith(`-${s.id}`));
+  return match ? match.id : (services[0]?.id ?? 'vaccination');
 }
 
 export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = ({
+  services = CLINIC_SERVICES,
   onBookService,
   onViewServices,
 }) => {
+  const activeServices = services.length > 0 ? services : CLINIC_SERVICES;
+  const loopItems = useMemo(
+    () => [
+      ...activeServices.map((s, idx) => ({ service: s, loopKey: `a-${idx}-${s.id}` })),
+      ...activeServices.map((s, idx) => ({ service: s, loopKey: `b-${idx}-${s.id}` })),
+      ...activeServices.map((s, idx) => ({ service: s, loopKey: `c-${idx}-${s.id}` })),
+    ],
+    [activeServices]
+  );
+  const sectionRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const setWidthRef = useRef<number>(1800);
 
   const offsetRef = useRef<number>(0);
   const velocityRef = useRef<number>(0);
@@ -58,11 +64,17 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
-  const getSetWidth = () => {
+  const measureSetWidth = () => {
     const track = trackRef.current;
-    if (!track) return 1800;
-    return track.scrollWidth / 3;
+    if (!track) return setWidthRef.current;
+    const measured = track.scrollWidth / 3;
+    if (measured > 0) {
+      setWidthRef.current = measured;
+    }
+    return setWidthRef.current;
   };
+
+  const getSetWidth = () => setWidthRef.current;
 
   useEffect(() => {
     isPausedRef.current = hoveredKey !== null || isDraggingRef.current;
@@ -96,19 +108,26 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
   useEffect(() => {
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let rafId = 0;
+    let running = false;
+    let inView = true;
     let lastTime = performance.now();
+    let lastCenterCheck = 0;
 
-    const setWidthInit = getSetWidth();
+    const setWidthInit = measureSetWidth();
     if (offsetRef.current === 0 && setWidthInit > 0) {
       offsetRef.current = setWidthInit;
     }
 
     const tick = (now: number) => {
+      if (!inView) {
+        running = false;
+        return;
+      }
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
       const track = trackRef.current;
-      const setWidth = getSetWidth();
+      const setWidth = setWidthRef.current;
 
       if (track && setWidth > 0) {
         if (Math.abs(velocityRef.current) > 2) {
@@ -128,14 +147,67 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
           offsetRef.current += setWidth;
         }
         track.style.transform = `translate3d(-${offsetRef.current.toFixed(1)}px, 0, 0)`;
-        updateCenteredCard();
+
+        if (now - lastCenterCheck >= 140) {
+          lastCenterCheck = now;
+          updateCenteredCard();
+        }
       }
 
       rafId = requestAnimationFrame(tick);
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const startLoop = () => {
+      if (running || !inView) return;
+      running = true;
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const handleResize = () => {
+      measureSetWidth();
+    };
+    window.addEventListener('resize', handleResize, { passive: true });
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && trackRef.current
+        ? new ResizeObserver(() => {
+            measureSetWidth();
+          })
+        : null;
+    if (resizeObserver && trackRef.current) {
+      resizeObserver.observe(trackRef.current);
+    }
+
+    const sectionEl = sectionRef.current;
+    const io =
+      typeof IntersectionObserver !== 'undefined' && sectionEl
+        ? new IntersectionObserver(
+            (entries) => {
+              const visible = entries.some((entry) => entry.isIntersecting);
+              inView = visible;
+              if (visible) {
+                startLoop();
+              } else if (running) {
+                cancelAnimationFrame(rafId);
+                running = false;
+              }
+            },
+            { rootMargin: '120px 0px', threshold: 0 }
+          )
+        : null;
+    if (io && sectionEl) {
+      io.observe(sectionEl);
+    }
+
+    startLoop();
+    return () => {
+      running = false;
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
+      io?.disconnect();
+    };
   }, []);
 
   // Horizontal swipe / drag support for fast card navigation in mobile & desktop
@@ -181,10 +253,10 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
     isPausedRef.current = hoveredKey !== null;
   };
 
-  const activeServiceId = extractServiceIdFromKey(hoveredKey ?? centeredKey);
+  const activeServiceId = extractServiceIdFromKey(hoveredKey ?? centeredKey, activeServices);
 
   const renderCard = (service: ClinicService, loopKey: string) => {
-    const Icon = SERVICE_ICONS[service.iconKey];
+    const Icon = SERVICE_ICONS[service.iconKey] ?? Stethoscope;
     const isFlipped = centeredKey === loopKey || hoveredKey === loopKey;
     const imgBroken = brokenImages[service.id];
 
@@ -255,6 +327,8 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
                 <img
                   src={service.image}
                   alt={service.name}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() =>
                     setBrokenImages((prev) => ({ ...prev, [service.id]: true }))
@@ -299,15 +373,18 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
   return (
     <section
       id="services"
+      ref={sectionRef}
       className="relative border-t border-[#D4AF37]/20 bg-[#0E0E12] min-h-[calc(100svh-48px)] md:min-h-0 flex flex-col justify-start md:justify-center pt-5 pb-6 md:py-20 overflow-hidden max-md:snap-start max-md:scroll-mt-[48px]"
     >
       {/* Dynamic Background synced to the currently flipped service card, adjusted for mobile & desktop framing */}
       <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
-        {CLINIC_SERVICES.map((svc) => (
+        {activeServices.map((svc) => (
           <img
             key={svc.id}
             src={svc.image}
             alt=""
+            loading="lazy"
+            decoding="async"
             className={`absolute inset-0 h-full w-full object-cover object-[center_28%] md:object-center transition-opacity duration-700 ease-out ${
               svc.id === activeServiceId ? 'opacity-58 md:opacity-35' : 'opacity-0'
             }`}
@@ -380,7 +457,7 @@ export const ServicesCarouselSection: React.FC<ServicesCarouselSectionProps> = (
           ref={trackRef}
           className="flex items-center gap-2.5 md:gap-6 will-change-transform px-3 md:px-6"
         >
-          {LOOP_ITEMS.map(({ service, loopKey }) => renderCard(service, loopKey))}
+          {loopItems.map(({ service, loopKey }) => renderCard(service, loopKey))}
         </div>
       </div>
     </section>

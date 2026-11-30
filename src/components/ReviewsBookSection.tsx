@@ -1,9 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { GOOGLE_REVIEWS } from '../data/clinicData';
-import { ReviewsBookCanvas } from './ReviewsBookCanvas';
+
+const ReviewsBookCanvas = lazy(() =>
+  import('./ReviewsBookCanvas').then((m) => ({ default: m.ReviewsBookCanvas }))
+);
 
 export const ReviewsBookSection: React.FC = () => {
   const sectionRef = useRef<HTMLElement | null>(null);
+  const [shouldLoadCanvas, setShouldLoadCanvas] = useState(false);
   const [inView, setInView] = useState(false);
   const [isBookOpen, setIsBookOpen] = useState(false);
   const [spreadIndex, setSpreadIndex] = useState(0);
@@ -31,11 +35,28 @@ export const ReviewsBookSection: React.FC = () => {
 
     if (checkVisible()) return;
 
+    let preloadObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      preloadObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setShouldLoadCanvas(true);
+            preloadObserver?.disconnect();
+          }
+        },
+        { rootMargin: '360px 0px' }
+      );
+      preloadObserver.observe(el);
+    } else {
+      setShouldLoadCanvas(true);
+    }
+
     let observer: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(
         (entries) => {
           if (entries.some((entry) => entry.isIntersecting)) {
+            setShouldLoadCanvas(true);
             setInView(true);
             observer?.disconnect();
           }
@@ -47,7 +68,9 @@ export const ReviewsBookSection: React.FC = () => {
 
     const onScrollOrResize = () => {
       if (checkVisible()) {
+        setShouldLoadCanvas(true);
         observer?.disconnect();
+        preloadObserver?.disconnect();
         window.removeEventListener('scroll', onScrollOrResize);
         window.removeEventListener('resize', onScrollOrResize);
       }
@@ -57,6 +80,7 @@ export const ReviewsBookSection: React.FC = () => {
     window.addEventListener('resize', onScrollOrResize, { passive: true });
 
     return () => {
+      preloadObserver?.disconnect();
       observer?.disconnect();
       window.removeEventListener('scroll', onScrollOrResize);
       window.removeEventListener('resize', onScrollOrResize);
@@ -171,8 +195,10 @@ export const ReviewsBookSection: React.FC = () => {
       {/* Store Front Background Image */}
       <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden flex items-center justify-center" aria-hidden="true">
         <img
-          src="/assets/aistudio/Store_front_8e2f20e2.png"
+          src="/assets/aistudio/Store_front_8e2f20e2.webp"
           alt="Save The Paws Store Front"
+          loading="lazy"
+          decoding="async"
           className="h-full w-full object-contain opacity-30 md:opacity-40"
         />
         <div className="absolute inset-0 bg-[#09090B]/82" />
@@ -194,14 +220,30 @@ export const ReviewsBookSection: React.FC = () => {
 
         {/* 3D Hardcover Book Stage on Lectern Stand (click or swipe to turn pages; zero buttons) */}
         <div className="mt-2 md:mt-6 flex flex-col items-center">
-          <ReviewsBookCanvas
-            reviews={GOOGLE_REVIEWS}
-            spreadIndex={spreadIndex}
-            isBookOpen={isBookOpen}
-            onToggleOpen={handleToggleOpen}
-            onNextSpread={handleNextSpread}
-            onPrevSpread={handlePrevSpread}
-          />
+          {shouldLoadCanvas || inView ? (
+            <Suspense
+              fallback={
+                <div
+                  className="h-[340px] sm:h-[400px] md:h-[460px] w-full flex items-center justify-center"
+                  aria-hidden="true"
+                />
+              }
+            >
+              <ReviewsBookCanvas
+                reviews={GOOGLE_REVIEWS}
+                spreadIndex={spreadIndex}
+                isBookOpen={isBookOpen}
+                onToggleOpen={handleToggleOpen}
+                onNextSpread={handleNextSpread}
+                onPrevSpread={handlePrevSpread}
+              />
+            </Suspense>
+          ) : (
+            <div
+              className="h-[340px] sm:h-[400px] md:h-[460px] w-full"
+              aria-hidden="true"
+            />
+          )}
 
           {/* Screen-reader accessible mirror of visible spread */}
           <div className="sr-only" aria-live="polite">

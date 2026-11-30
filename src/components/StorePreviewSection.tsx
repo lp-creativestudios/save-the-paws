@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { STORE_PRODUCTS, type ProductVariant, type StoreProduct } from '../data/storeData';
 import { formatInr, resolveProductForVariant } from '../utils/cart';
 import {
@@ -6,11 +6,13 @@ import {
   type DiscountOffer,
 } from '../utils/offers';
 import { PeekingKittenButton } from './PeekingKittenButton';
-import { PersianCatStage } from './PersianCatStage';
+import { ProductImageLightbox } from './ProductImageViewer';
+import { Product3DMockup } from './Product3DMockup';
 
 interface StorePreviewSectionProps {
   products?: StoreProduct[];
   offers?: DiscountOffer[];
+  nowMs?: number;
   onAddToCart: (product: StoreProduct) => void;
   onOpenStore: (productId?: string) => void;
 }
@@ -18,15 +20,24 @@ interface StorePreviewSectionProps {
 export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
   products = STORE_PRODUCTS,
   offers = [],
+  nowMs,
   onAddToCart,
   onOpenStore,
 }) => {
-  const storePreviewRef = useRef<HTMLElement | null>(null);
   // Display 6 dog & cat bestsellers simultaneously
   const bestsellerProducts = products.filter((p) => p.featured).slice(0, 6);
   const [addedId, setAddedId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [selectedVariants, setSelectedVariants] = useState<Record<string, string>>({});
+  const [lightboxState, setLightboxState] = useState<{
+    images: string[];
+    initialIndex: number;
+    title: string;
+    subtitle: string;
+    brand: string;
+    unit: string;
+    subCategory: string;
+  } | null>(null);
 
   const getActiveVariant = (product: StoreProduct): ProductVariant | undefined => {
     if (!product.variants || product.variants.length === 0) return undefined;
@@ -39,7 +50,8 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
     const { product: resolved } = applyActiveOfferToResolvedProduct(
       variantResolved,
       product.id,
-      offers
+      offers,
+      nowMs
     );
     onAddToCart(resolved);
     setAddedId(resolved.id);
@@ -51,14 +63,15 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
   return (
     <section
       id="store"
-      ref={storePreviewRef}
       className="relative overflow-hidden border-t border-[#D4AF37]/20 bg-[#09090B] md:min-h-0 flex flex-col justify-start md:justify-center pt-5 pb-12 md:py-20 max-md:snap-start max-md:scroll-mt-[48px]"
     >
       {/* Store Front Background Image & Ambient Backdrop */}
       <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden flex items-center justify-center" aria-hidden="true">
         <img
-          src="/assets/aistudio/Store_front_8e2f20e2.png"
+          src="/assets/aistudio/Store_front_8e2f20e2.webp"
           alt="Save The Paws Store Front"
+          loading="lazy"
+          decoding="async"
           className="h-full w-full object-contain opacity-30 md:opacity-40"
         />
         <div className="absolute inset-0 bg-[#09090B]/82" />
@@ -105,15 +118,16 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
           </div>
         </div>
 
-        {/* 6 Bestsellers: 2 rows of 3 identical square cubes on mobile placed right under button, single 6-col row on PC */}
-        <div className="mt-3 md:mt-10 grid grid-cols-3 md:grid-cols-3 lg:grid-cols-6 gap-2 md:gap-4">
+        {/* 6 Bestsellers: Seamless floating 3D products (3-col mobile, 6-col desktop) */}
+        <div className="mt-4 md:mt-10 grid grid-cols-3 md:grid-cols-3 lg:grid-cols-6 gap-x-2.5 gap-y-5 md:gap-x-5 md:gap-y-7">
           {bestsellerProducts.map((product) => {
             const activeVariant = getActiveVariant(product);
             const variantResolved = resolveProductForVariant(product, activeVariant?.id);
-            const { product: resolvedProduct } = applyActiveOfferToResolvedProduct(
+            const { product: resolvedProduct, appliedOffer } = applyActiveOfferToResolvedProduct(
               variantResolved,
               product.id,
-              offers
+              offers,
+              nowMs
             );
             const isAdded = addedId === resolvedProduct.id;
             const isSoldOut = product.badge === 'Sold Out';
@@ -124,49 +138,62 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
               <article
                 key={product.id}
                 data-product-id={product.id}
-                className="group max-md:aspect-square flex flex-col overflow-hidden rounded-xl md:rounded-2xl border border-[#D4AF37]/30 bg-[#121217] shadow-[0_12px_28px_-14px_rgba(0,0,0,0.85)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#F4D57B]/75"
+                className="group relative flex flex-col bg-transparent transition-transform duration-300 hover:-translate-y-1.5"
               >
-                {/* Warm Ivory Studio Stage */}
-                <button
-                  type="button"
-                  onClick={() => onOpenStore(product.id)}
-                  aria-label={`View ${product.brand} ${product.name}`}
-                  className="relative h-[48%] sm:h-[125px] md:h-auto md:aspect-[4/3] w-full shrink-0 overflow-hidden border-b border-[#D4AF37]/20 bg-[radial-gradient(circle_at_50%_42%,#FFFFFF_0%,#F6F2E8_74%,#ECE4D2_100%)] flex items-center justify-center cursor-pointer"
-                >
-                  {!imgBroken ? (
-                    <img
-                      src={resolvedProduct.image}
-                      alt={`${product.brand} ${product.name}`}
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setBrokenImages((prev) => ({ ...prev, [imgKey]: true }))
-                      }
-                      className={`h-full w-full object-contain p-1.5 sm:p-2 md:p-3 mix-blend-multiply transition-transform duration-300 group-hover:scale-[1.04] ${
-                        isSoldOut ? 'opacity-55' : ''
-                      }`}
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center px-2 md:px-4 text-center">
-                      <span className="font-serif-display text-xs md:text-base font-medium text-[#7A5E1B]">
-                        {product.brand}
-                      </span>
-                    </div>
-                  )}
-                </button>
+                {/* Seamless Floating 3D Packaging Mockup — Hover to Magnify, Click/Touch to Open Full-Screen */}
+                <Product3DMockup
+                  src={resolvedProduct.image}
+                  alt={`${product.brand} ${product.name}`}
+                  brand={product.brand}
+                  unit={resolvedProduct.unit}
+                  subCategory={product.subCategory}
+                  fallbackLabel={product.brand}
+                  broken={imgBroken}
+                  soldOut={isSoldOut}
+                  zoomScale={1.75}
+                  variant="floating"
+                  showHintBadge={false}
+                  containerClassName="aspect-[4/4.2] w-full shrink-0"
+                  onImageError={() =>
+                    setBrokenImages((prev) => ({ ...prev, [imgKey]: true }))
+                  }
+                  onOpenLightbox={() => {
+                    const gallery = Array.from(
+                      new Set([
+                        ...(product.images && product.images.length > 0
+                          ? product.images
+                          : [product.image]),
+                        resolvedProduct.image,
+                      ])
+                    ).filter(Boolean);
+                    setLightboxState({
+                      images: gallery,
+                      initialIndex: Math.max(0, gallery.indexOf(resolvedProduct.image)),
+                      title: product.name,
+                      subtitle: `${product.brand} · ${resolvedProduct.unit}`,
+                      brand: product.brand,
+                      unit: resolvedProduct.unit,
+                      subCategory: product.subCategory,
+                    });
+                  }}
+                />
 
-                <div className="flex flex-1 min-h-0 flex-col justify-between p-1.5 sm:p-2.5 md:p-3.5">
+                <div className="mt-1.5 md:mt-2 flex flex-1 min-h-0 flex-col justify-between px-0.5 text-center md:text-left">
                   <div className="min-w-0">
-                    <div className="hidden md:flex items-center gap-1 text-[11px] font-medium text-[#E5B84B] leading-tight">
+                    <div className="hidden md:flex items-center gap-1 text-[10.5px] font-medium text-[#E5B84B] leading-tight">
                       <span className="truncate font-semibold uppercase tracking-wider">{product.brand}</span>
                       <span aria-hidden="true">·</span>
                       <span className="text-[#A9A295] truncate">{resolvedProduct.unit}</span>
                     </div>
-                    <h3 className="md:mt-1 font-serif-display text-[9.5px] sm:text-xs md:text-sm font-semibold leading-[1.15] md:leading-snug text-[#FAF5E8] line-clamp-2">
-                      {product.name}
-                    </h3>
-                    <p className="mt-1 hidden md:line-clamp-2 text-[11px] leading-relaxed text-[#B5AFA2]">
-                      {product.description}
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onOpenStore(product.id)}
+                      className="text-center md:text-left cursor-pointer focus-visible:outline-none w-full"
+                    >
+                      <h3 className="md:mt-1 font-serif-display text-[10.5px] sm:text-xs md:text-sm font-semibold leading-[1.2] md:leading-snug text-[#FAF5E8] group-hover:text-[#F4D57B] transition-colors line-clamp-2">
+                        {product.name}
+                      </h3>
+                    </button>
                     {hasMultiVariants && product.variants && (
                       <div className="mt-2 hidden md:flex flex-wrap gap-1">
                         {product.variants.map((variant) => {
@@ -185,7 +212,7 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
                               className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                                 isSelected
                                   ? 'bg-[#E5B84B] text-[#09090B] font-semibold'
-                                  : 'bg-[#1A1A22] text-[#CFC9BD] border border-[#D4AF37]/25 hover:border-[#E5B84B]/60'
+                                  : 'bg-white/[0.04] text-[#CFC9BD] border border-[#D4AF37]/25 hover:border-[#E5B84B]/60'
                               }`}
                             >
                               {variant.unit}
@@ -196,23 +223,32 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
                     )}
                   </div>
 
-                  <div className="mt-1 md:mt-3 flex items-center justify-between gap-1 border-t border-[#D4AF37]/20 pt-1 md:pt-3">
-                    <span className="text-[9.5px] sm:text-xs md:text-sm font-semibold text-[#F4D57B] tabular-nums shrink-0">
-                      {formatInr(resolvedProduct.price)}
-                    </span>
+                  <div className="mt-2 md:mt-2.5 flex items-center justify-between gap-1 border-t border-[#D4AF37]/15 pt-2">
+                    <div className="flex items-baseline gap-1 min-w-0">
+                      <span className="text-[10px] sm:text-xs md:text-sm font-semibold text-[#F4D57B] tabular-nums shrink-0">
+                        {formatInr(resolvedProduct.price)}
+                      </span>
+                      {appliedOffer &&
+                        resolvedProduct.originalPrice &&
+                        resolvedProduct.originalPrice > resolvedProduct.price && (
+                          <span className="hidden md:inline text-[10px] text-[#8E8779] line-through tabular-nums truncate">
+                            {formatInr(resolvedProduct.originalPrice)}
+                          </span>
+                        )}
+                    </div>
                     <button
                       type="button"
                       disabled={isSoldOut}
                       onClick={() => handleAdd(product, activeVariant?.id)}
-                      className={`rounded-full px-1.5 py-0.5 sm:px-2.5 md:px-3 md:py-1.5 text-[7.5px] sm:text-[10px] md:text-[11px] font-semibold transition-all whitespace-nowrap shrink-0 ${
+                      className={`rounded-full px-2 py-0.5 sm:px-2.5 md:px-3 md:py-1 text-[8px] sm:text-[10px] md:text-[11px] font-semibold transition-all whitespace-nowrap shrink-0 ${
                         isSoldOut
-                          ? 'bg-[#1D1D24] text-[#8E8779] border border-[#D4AF37]/20 cursor-not-allowed'
+                          ? 'bg-white/[0.05] text-[#8E8779] border border-[#D4AF37]/20 cursor-not-allowed'
                           : isAdded
                             ? 'bg-[#2E7D4A] text-white cursor-pointer'
                             : 'bg-gradient-to-r from-[#E5B84B] to-[#C6982D] text-[#09090B] hover:brightness-110 cursor-pointer'
                       }`}
                     >
-                      {isSoldOut ? 'Sold Out' : isAdded ? 'Added' : 'Add to Cart'}
+                      {isSoldOut ? 'Sold Out' : isAdded ? 'Added' : 'Add'}
                     </button>
                   </div>
                 </div>
@@ -222,7 +258,17 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
         </div>
       </div>
 
-      <PersianCatStage sectionRef={storePreviewRef} targetSelector='[data-testid="store-preview-header"]' />
+      <ProductImageLightbox
+        isOpen={Boolean(lightboxState)}
+        images={lightboxState?.images ?? []}
+        initialIndex={lightboxState?.initialIndex ?? 0}
+        title={lightboxState?.title ?? ''}
+        subtitle={lightboxState?.subtitle}
+        brand={lightboxState?.brand}
+        unit={lightboxState?.unit}
+        subCategory={lightboxState?.subCategory}
+        onClose={() => setLightboxState(null)}
+      />
     </section>
   );
 };

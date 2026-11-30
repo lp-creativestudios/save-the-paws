@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GoogleReview } from '../data/clinicData';
+import { detectSoftwareGl } from '../utils/webgl';
 
 interface ReviewsBookCanvasProps {
   reviews: GoogleReview[];
@@ -14,21 +15,6 @@ interface ReviewsBookCanvasProps {
 
 const BOOK_TEX_W = 768;
 const BOOK_TEX_H = 1024;
-
-function detectSoftwareGl(): boolean {
-  try {
-    const testCanvas = document.createElement('canvas');
-    const gl = testCanvas.getContext('webgl2') || testCanvas.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
 
 function wrapTextLines(
   ctx: CanvasRenderingContext2D,
@@ -353,6 +339,7 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
   onPrevSpread,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [stageActivated, setStageActivated] = useState(false);
 
   const stateRef = useRef({
     spreadIndex,
@@ -381,6 +368,52 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
   }, [spreadIndex, isBookOpen]);
 
   useEffect(() => {
+    if (stageActivated) return;
+    const container = mountRef.current;
+    if (!container) return;
+
+    const checkNearViewport = () => {
+      const rect = container.getBoundingClientRect();
+      const vh = window.innerHeight || 900;
+      if (rect.top < vh + 300 && rect.bottom > -300) {
+        setStageActivated(true);
+        return true;
+      }
+      return false;
+    };
+
+    if (checkNearViewport()) return;
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              if (entries.some((entry) => entry.isIntersecting)) {
+                setStageActivated(true);
+                observer?.disconnect();
+              }
+            },
+            { rootMargin: '300px 0px', threshold: 0 }
+          )
+        : null;
+    observer?.observe(container);
+
+    const onScroll = () => {
+      if (checkNearViewport()) {
+        observer?.disconnect();
+        window.removeEventListener('scroll', onScroll);
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [stageActivated]);
+
+  useEffect(() => {
+    if (!stageActivated) return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -396,7 +429,7 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.88;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -405,11 +438,13 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
 
     const scene = new THREE.Scene();
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
+    if (!isSoftwareGl) {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      scene.environment = pmremGenerator.fromScene(roomEnv, 0.04).texture;
+      roomEnv.dispose();
+      pmremGenerator.dispose();
+    }
 
     const aspect = width / height;
     const camera = new THREE.PerspectiveCamera(34, aspect, 0.1, 40);
@@ -994,8 +1029,8 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
     };
     logoImg.src = '/assets/STP_Logo_transparent.png';
 
-    // Initial render
-    scheduleFrame();
+    // Initial render synced with current spread/open state
+    requestSceneUpdateRef.current(stateRef.current.spreadIndex, stateRef.current.isBookOpen);
 
     return () => {
       disposed = true;
@@ -1031,7 +1066,7 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [reviews]);
+  }, [stageActivated, reviews]);
 
   return (
     <div

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
-import { CLINIC_INFO, CLINIC_SERVICES, type ServiceId } from '../data/clinicData';
+import { CLINIC_INFO, CLINIC_SERVICES, type ClinicService, type ServiceId } from '../data/clinicData';
 import {
   CLINIC_TIME_SLOTS,
   createBookingConfirmation,
@@ -14,6 +14,7 @@ import {
 interface BookingModalProps {
   isOpen: boolean;
   initialServiceId: ServiceId;
+  services?: ClinicService[];
   onClose: () => void;
   onBookingConfirmed?: (booking: BookingConfirmation) => void;
 }
@@ -21,9 +22,11 @@ interface BookingModalProps {
 export const BookingModal: React.FC<BookingModalProps> = ({
   isOpen,
   initialServiceId,
+  services = CLINIC_SERVICES,
   onClose,
   onBookingConfirmed,
 }) => {
+  const activeServices = services.length > 0 ? services : CLINIC_SERVICES;
   const [form, setForm] = useState<BookingFormInput>({
     service: initialServiceId,
     name: '',
@@ -37,28 +40,40 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setForm((prev) => ({
-        ...prev,
+      const today = getTodayIsoDate();
+      setForm({
         service: initialServiceId,
-        date: prev.date || getTodayIsoDate(),
-        time: prev.time || CLINIC_TIME_SLOTS[0],
-      }));
+        name: '',
+        phone: '',
+        email: '',
+        date: today,
+        time: CLINIC_TIME_SLOTS[0],
+      });
       setErrors({});
       setConfirmation(null);
     }
   }, [isOpen, initialServiceId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const validation = validateBookingForm(form);
+    const validation = validateBookingForm(form, getTodayIsoDate(), activeServices);
     if (!validation.valid) {
       setErrors(validation.errors);
       return;
     }
 
-    const result = createBookingConfirmation(form);
+    const result = createBookingConfirmation(form, activeServices);
     setConfirmation(result);
     onBookingConfirmed?.(result);
   };
@@ -174,7 +189,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 }
                 className="mt-1 w-full rounded-xl border border-[#D4AF37]/35 bg-[#18181E] px-3.5 py-2.5 text-sm text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
               >
-                {CLINIC_SERVICES.map((svc) => (
+                {activeServices.map((svc) => (
                   <option key={svc.id} value={svc.id}>
                     {svc.name}
                   </option>

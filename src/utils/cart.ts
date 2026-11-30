@@ -1,5 +1,14 @@
-import type { LifeStage, PetCategory, StoreProduct, SubCategory } from '../data/storeData';
+import {
+  SUB_CATEGORIES,
+  type LifeStage,
+  type PetCategory,
+  type StoreProduct,
+  type SubCategory,
+} from '../data/storeData';
 import { DEFAULT_COUPONS, type CouponCode } from '../data/promotions';
+import { sanitizeImageUrl } from './storage';
+
+export type FulfillmentMethod = 'delivery' | 'pickup';
 
 export interface CartItem {
   product: StoreProduct;
@@ -63,7 +72,8 @@ export function removeFromCart(items: CartItem[], productId: string): CartItem[]
 export function calculateCartTotals(
   items: CartItem[],
   rawPromoCode = '',
-  coupons: CouponCode[] = DEFAULT_COUPONS
+  coupons: CouponCode[] = DEFAULT_COUPONS,
+  fulfillment: FulfillmentMethod = 'delivery'
 ): CartTotals {
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
   const subtotal = items.reduce(
@@ -71,7 +81,7 @@ export function calculateCartTotals(
     0
   );
   let baseDeliveryFee =
-    subtotal === 0 || subtotal >= FREE_DELIVERY_THRESHOLD
+    fulfillment === 'pickup' || subtotal === 0 || subtotal >= FREE_DELIVERY_THRESHOLD
       ? 0
       : STANDARD_DELIVERY_FEE;
 
@@ -105,9 +115,11 @@ export function calculateCartTotals(
   const deliveryFee = baseDeliveryFee;
   const total = Math.max(0, subtotal - discountAmount + deliveryFee);
   const remainingForFreeDelivery =
-    subtotal === 0
-      ? FREE_DELIVERY_THRESHOLD
-      : Math.max(0, FREE_DELIVERY_THRESHOLD - subtotal);
+    fulfillment === 'pickup'
+      ? 0
+      : subtotal === 0
+        ? FREE_DELIVERY_THRESHOLD
+        : Math.max(0, FREE_DELIVERY_THRESHOLD - subtotal);
 
   return {
     itemCount,
@@ -206,46 +218,61 @@ export function resolveProductForVariant(
   };
 }
 
+const WET_FOOD_PATTERN =
+  /\b(wet|gravy|pouch|pouches|jelly|broth|soup|loaf|can|cans|pate|paté|chunks in)\b/i;
+
+function normalizeSubCategory(
+  product: StoreProduct,
+  fallbackProduct?: StoreProduct
+): SubCategory {
+  if (SUB_CATEGORIES.includes(product.subCategory)) {
+    return product.subCategory;
+  }
+  if (fallbackProduct && SUB_CATEGORIES.includes(fallbackProduct.subCategory)) {
+    return fallbackProduct.subCategory;
+  }
+  const searchable = `${product.name ?? ''} ${product.unit ?? ''} ${product.description ?? ''}`;
+  return WET_FOOD_PATTERN.test(searchable) ? 'Wet Food' : 'Dry Food';
+}
+
 export function sanitizeStoredProducts(
   stored: StoreProduct[],
   defaults: StoreProduct[]
 ): StoreProduct[] {
   const defaultMap = new Map(defaults.map((item) => [item.id, item]));
-  const isBrokenExternalUrl = (url: string | undefined) =>
-    !url || url.includes('images.unsplash.com');
 
-  return stored.map((product) => {
-    const fallbackProduct = defaultMap.get(product.id);
-    const fallbackImg =
-      fallbackProduct?.image ||
-      (product.petCategory === 'cat'
-        ? '/assets/products/cat-whiskas-ocean-fish.png'
-        : '/assets/products/dog-drools-focus-puppy.png');
+  return stored
+    .filter((product): product is StoreProduct => Boolean(product && typeof product === 'object' && typeof product.id === 'string'))
+    .map((product) => {
+      const fallbackProduct = defaultMap.get(product.id);
+      const fallbackImg =
+        fallbackProduct?.image ||
+        (product.petCategory === 'cat'
+          ? '/assets/products/cat-whiskas-ocean-fish.png'
+          : '/assets/products/dog-drools-focus-puppy.png');
 
-    const nextImage = isBrokenExternalUrl(product.image)
-      ? fallbackImg
-      : product.image;
+      const nextImage = sanitizeImageUrl(product.image, fallbackImg);
+      const nextSubCategory = normalizeSubCategory(product, fallbackProduct);
 
-    const nextImages = product.images
-      ? product.images.map((img) => (isBrokenExternalUrl(img) ? nextImage : img))
-      : undefined;
+      const nextImages = Array.isArray(product.images)
+        ? product.images.map((img) => sanitizeImageUrl(img, nextImage))
+        : undefined;
 
-    const nextVariants = product.variants
-      ? product.variants.map((variant) => ({
-          ...variant,
-          image: variant.image
-            ? isBrokenExternalUrl(variant.image)
-              ? nextImage
-              : variant.image
-            : nextImage,
-        }))
-      : undefined;
+      const nextVariants = Array.isArray(product.variants)
+        ? product.variants.map((variant) => ({
+            ...variant,
+            ...(variant.image
+              ? { image: sanitizeImageUrl(variant.image, nextImage) }
+              : {}),
+          }))
+        : undefined;
 
-    return {
-      ...product,
-      image: nextImage,
-      ...(nextImages ? { images: nextImages } : {}),
-      ...(nextVariants ? { variants: nextVariants } : {}),
-    };
-  });
+      return {
+        ...product,
+        subCategory: nextSubCategory,
+        image: nextImage,
+        ...(nextImages ? { images: nextImages } : {}),
+        ...(nextVariants ? { variants: nextVariants } : {}),
+      };
+    });
 }
