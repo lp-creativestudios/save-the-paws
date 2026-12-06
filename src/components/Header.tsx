@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Facebook, Instagram, Menu, MessageCircle, ShoppingBag, X } from 'lucide-react';
+import { Facebook, Instagram, LogIn, Menu, MessageCircle, ShoppingBag, User, X } from 'lucide-react';
 import { CLINIC_INFO } from '../data/clinicData';
+import {
+  getUserFirstName,
+  getUserInitials,
+  type CustomerSessionUser,
+} from '../utils/customerAuth';
 import { BrandLogo } from './BrandLogo';
 
 export type AppPage = 'home' | 'services' | 'store' | 'blog' | 'admin';
@@ -10,6 +15,9 @@ interface HeaderProps {
   onNavigatePage: (page: AppPage, sectionId?: string) => void;
   cartCount: number;
   onOpenCart: () => void;
+  customerUser: CustomerSessionUser | null;
+  onOpenSignIn: () => void;
+  onOpenAccount: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -17,9 +25,17 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigatePage,
   cartCount,
   onOpenCart,
+  customerUser,
+  onOpenSignIn,
+  onOpenAccount,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [customerUser?.photoURL]);
 
   const handleLinkClick = (page: AppPage, sectionId?: string) => {
     setMobileMenuOpen(false);
@@ -57,7 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
           className="flex items-center gap-1.5 md:gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5B84B] rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
         >
           <span className="md:hidden flex items-center">
-            <BrandLogo variant="header" size={26} />
+            <BrandLogo variant="header" size={34} />
           </span>
           <span className="hidden md:flex items-center">
             <BrandLogo variant="header" size={54} />
@@ -153,6 +169,48 @@ export const Header: React.FC<HeaderProps> = ({
               <MessageCircle className="h-4 w-4" />
             </a>
 
+            {customerUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenAccount();
+                }}
+                aria-label={`Open account for ${customerUser.displayName}`}
+                className="flex h-8 md:h-9 items-center gap-1.5 rounded-full border border-[#D4AF37]/60 bg-[#16161B] pl-1 pr-1 sm:pr-3 text-xs font-semibold text-[#FAF5E8] transition-colors hover:border-[#E5B84B] hover:bg-[#D4AF37]/20 cursor-pointer whitespace-nowrap"
+              >
+                {customerUser.photoURL && !avatarFailed ? (
+                  <img
+                    src={customerUser.photoURL}
+                    alt={customerUser.displayName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="h-6 w-6 md:h-7 md:w-7 rounded-full object-cover border border-[#D4AF37]/50"
+                  />
+                ) : (
+                  <span className="flex h-6 w-6 md:h-7 md:w-7 items-center justify-center rounded-full bg-[#D4AF37]/20 text-[10.5px] font-bold text-[#F4D57B]">
+                    {getUserInitials(customerUser.displayName, customerUser.email)}
+                  </span>
+                )}
+                <span className="hidden sm:inline max-w-[96px] truncate">
+                  {getUserFirstName(customerUser.displayName, customerUser.email)}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenSignIn();
+                }}
+                aria-label="Sign in with Google"
+                className="flex h-8 md:h-9 items-center gap-1 md:gap-1.5 rounded-full border border-[#D4AF37]/55 bg-[#16161B] px-2.5 md:px-3 text-[11px] md:text-xs font-semibold text-[#F4D57B] transition-colors hover:border-[#E5B84B] hover:bg-[#D4AF37]/20 cursor-pointer whitespace-nowrap"
+              >
+                <LogIn className="h-3.5 w-3.5 shrink-0" />
+                <span>Sign In</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -214,6 +272,43 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             ))}
           </nav>
+
+          {/* Mobile Account Entry */}
+          <div className="mt-3 border-t border-[#D4AF37]/25 pt-3">
+            {customerUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenAccount();
+                }}
+                className="flex min-h-[44px] w-full items-center justify-between rounded-xl border border-[#D4AF37]/35 bg-[#16161B] px-3.5 py-2 text-left transition-colors hover:border-[#E5B84B] cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <User className="h-4 w-4 shrink-0 text-[#E5B84B]" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#FAF5E8] truncate">
+                      {customerUser.displayName}
+                    </p>
+                    <p className="text-[11px] text-[#A9A295]">My Bookings &amp; Pickup Orders</p>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-[#F4D57B] shrink-0">Open</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenSignIn();
+                }}
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#D4AF37]/45 bg-[#16161B] px-3.5 text-xs font-semibold text-[#F4D57B] transition-colors hover:bg-[#D4AF37]/15 cursor-pointer"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Sign in with Google</span>
+              </button>
+            )}
+          </div>
 
           <div className="mt-3 flex items-center justify-between border-t border-[#D4AF37]/25 pt-3">
             <span className="text-[11px] font-medium uppercase tracking-wider text-[#A9A295]">

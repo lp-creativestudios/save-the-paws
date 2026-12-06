@@ -53,7 +53,7 @@
 .animate-brand-ticker {
   display: flex;
   width: max-content;
-  animation: brand-ticker 34s linear infinite;
+  animation: brand-ticker 42s linear infinite;
 }
 
 .animate-brand-ticker:hover {

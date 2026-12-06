@@ -3,6 +3,8 @@ import { Rotate3d, ZoomIn } from 'lucide-react';
 import type { SubCategory } from '../data/storeData';
 import { hashStringToPhase, inferMockupShape, type MockupShape } from '../utils/product3d';
 
+import type { DetectedMockupInfo } from '../utils/product3dMockupEngine';
+
 type MockupEngine = ReturnType<
   typeof import('../utils/product3dMockupEngine')['getProduct3DMockupEngine']
 >;
@@ -19,6 +21,7 @@ function loadProduct3DMockupEngine(): Promise<MockupEngine> {
 
 interface Product3DMockupProps {
   src: string;
+  backSrc?: string;
   alt: string;
   brand: string;
   unit?: string;
@@ -32,14 +35,17 @@ interface Product3DMockupProps {
   ariaLabel?: string;
   onImageError?: () => void;
   onOpenLightbox?: () => void;
+  onShapeDetected?: (info: DetectedMockupInfo) => void;
   showHintBadge?: boolean;
   interactiveDrag?: boolean;
+  enable3d?: boolean;
   variant?: 'studio' | 'floating';
   children?: React.ReactNode;
 }
 
 export const Product3DMockup: React.FC<Product3DMockupProps> = ({
   src,
+  backSrc,
   alt,
   brand,
   unit = '',
@@ -53,8 +59,10 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
   ariaLabel,
   onImageError,
   onOpenLightbox,
+  onShapeDetected,
   showHintBadge = true,
   interactiveDrag = false,
+  enable3d = true,
   variant = 'studio',
   children,
 }) => {
@@ -62,6 +70,8 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MockupEngine | null>(null);
+  const onShapeDetectedRef = useRef(onShapeDetected);
+  onShapeDetectedRef.current = onShapeDetected;
   const [nearViewport, setNearViewport] = useState(interactiveDrag);
   const [isZooming, setIsZooming] = useState(false);
   const [origin, setOrigin] = useState({ x: 50, y: 50 });
@@ -96,7 +106,7 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
 
   // Defer downloading Three.js engine until this mockup approaches the viewport
   useEffect(() => {
-    if (nearViewport) return;
+    if (!enable3d || nearViewport) return;
     const el = containerRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
       setNearViewport(true);
@@ -121,11 +131,15 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [nearViewport]);
+  }, [enable3d, nearViewport]);
 
   // Register canvas with singleton Three.js 3D mockup engine once near viewport
   useEffect(() => {
     const canvas = canvasRef.current;
+    if (!enable3d) {
+      setHasRendered3D(false);
+      return;
+    }
     if (!nearViewport || !canvas || !src || broken) return;
 
     let cancelled = false;
@@ -143,7 +157,10 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
         id: uniqueId,
         canvas,
         imageSrc: src,
+        backImageSrc: backSrc,
         shape,
+        name: alt,
+        subCategory: typeof subCategory === 'string' ? subCategory : undefined,
         brand,
         unit,
         paused: isZooming,
@@ -157,6 +174,9 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
             setHasRendered3D(true);
           }
         },
+        onShapeDetected: (info) => {
+          onShapeDetectedRef.current?.(info);
+        },
       });
 
       if (!engine.isAvailable()) {
@@ -168,7 +188,7 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
       cancelled = true;
       engineRef.current?.unregister(uniqueId);
     };
-  }, [nearViewport, uniqueId, src, broken, shape, brand, unit, orbitSpeed, phaseRad]);
+  }, [enable3d, nearViewport, uniqueId, src, backSrc, broken, shape, alt, subCategory, brand, unit, orbitSpeed, phaseRad]);
 
   // Sync hover-pause state to the engine without tearing down registration
   useEffect(() => {
@@ -268,7 +288,7 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
       {!broken ? (
         <>
           {/* Live Auto-Orbiting 3D Packaging Mockup Canvas */}
-          {!webglUnavailable && (
+          {enable3d && !webglUnavailable && (
             <canvas
               ref={canvasRef}
               data-testid="product-3d-canvas"
@@ -289,11 +309,12 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
             />
           )}
 
-          {/* Crisp 2D studio image shown instantly while 3D texture loads or if WebGL unavailable */}
-          {(!hasRendered3D || webglUnavailable) && (
+          {/* Crisp 2D studio image shown when 3D is disabled, while 3D loads, or if WebGL unavailable */}
+          {(!enable3d || !hasRendered3D || webglUnavailable) && (
             <img
               src={src}
               alt={alt}
+              data-testid={!enable3d ? 'product-2d-image' : undefined}
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
@@ -323,10 +344,10 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
           aria-hidden="true"
           className="pointer-events-none absolute bottom-2 right-2 z-10 inline-flex items-center gap-1 rounded-full bg-[#09090B]/78 border border-[#D4AF37]/40 px-2 py-0.5 text-[9.5px] font-medium text-[#F4D57B] transition-opacity duration-150"
         >
-          {isZooming ? (
+          {isZooming || !enable3d ? (
             <>
               <ZoomIn className="h-3 w-3" />
-              <span>Click to open</span>
+              <span>{isZooming ? 'Click to open' : 'Zoom'}</span>
             </>
           ) : (
             <>
@@ -380,9 +401,15 @@ export const Product3DMockup: React.FC<Product3DMockupProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerLeave}
-        aria-label={ariaLabel || `Open full-screen 3D view of ${alt}`}
+        aria-label={
+          ariaLabel ||
+          (enable3d
+            ? `Open full-screen 3D view of ${alt}`
+            : `Open full-screen image of ${alt}`)
+        }
         data-zooming={isZooming ? 'true' : 'false'}
         data-variant={variant}
+        data-mode={enable3d ? '3d' : '2d'}
         className={`group/zoom relative h-full w-full ${stageBgClass} flex items-center justify-center cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5B84B]/70 rounded-xl`}
       >
         {innerContent}

@@ -125,6 +125,7 @@ interface ProductImageLightboxProps {
   brand?: string;
   unit?: string;
   subCategory?: SubCategory | string;
+  enable3d?: boolean;
   onClose: () => void;
 }
 
@@ -137,10 +138,11 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
   brand,
   unit,
   subCategory,
+  enable3d = true,
   onClose,
 }) => {
   const [activeIndex, setActiveIndex] = useState(initialIndex);
-  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>(enable3d ? '3d' : '2d');
   const [isMagnified, setIsMagnified] = useState(false);
   const [origin, setOrigin] = useState({ x: 50, y: 50 });
   const pushedHistoryRef = useRef(false);
@@ -155,10 +157,10 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setActiveIndex(Math.min(Math.max(0, initialIndex), Math.max(0, images.length - 1)));
-    setViewMode('3d');
+    setViewMode(enable3d ? '3d' : '2d');
     setIsMagnified(false);
     setOrigin({ x: 50, y: 50 });
-  }, [isOpen, initialIndex, images.length]);
+  }, [isOpen, initialIndex, images.length, enable3d]);
 
   const requestClose = useCallback(() => {
     if (pushedHistoryRef.current && !closedByPopstateRef.current && typeof window !== 'undefined') {
@@ -283,37 +285,39 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <div className="inline-flex items-center rounded-full border border-[#D4AF37]/35 bg-[#17171E] p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode('3d');
-                setIsMagnified(false);
-              }}
-              aria-pressed={viewMode === '3d'}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                viewMode === '3d'
-                  ? 'bg-[#E5B84B] text-[#09090B] font-semibold'
-                  : 'text-[#CFC9BD] hover:text-[#FAF5E8]'
-              }`}
-            >
-              <Rotate3d className="h-3.5 w-3.5" />
-              <span>3D</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('2d')}
-              aria-pressed={viewMode === '2d'}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                viewMode === '2d'
-                  ? 'bg-[#E5B84B] text-[#09090B] font-semibold'
-                  : 'text-[#CFC9BD] hover:text-[#FAF5E8]'
-              }`}
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              <span>2D</span>
-            </button>
-          </div>
+          {enable3d && (
+            <div className="inline-flex items-center rounded-full border border-[#D4AF37]/35 bg-[#17171E] p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('3d');
+                  setIsMagnified(false);
+                }}
+                aria-pressed={viewMode === '3d'}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  viewMode === '3d'
+                    ? 'bg-[#E5B84B] text-[#09090B] font-semibold'
+                    : 'text-[#CFC9BD] hover:text-[#FAF5E8]'
+                }`}
+              >
+                <Rotate3d className="h-3.5 w-3.5" />
+                <span>3D</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('2d')}
+                aria-pressed={viewMode === '2d'}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  viewMode === '2d'
+                    ? 'bg-[#E5B84B] text-[#09090B] font-semibold'
+                    : 'text-[#CFC9BD] hover:text-[#FAF5E8]'
+                }`}
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span>2D</span>
+              </button>
+            </div>
+          )}
 
           {viewMode === '2d' && (
             <button
@@ -351,7 +355,7 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
           }
         }}
       >
-        {images.length > 1 && (
+        {images.length > 1 && viewMode === '2d' && (
           <button
             type="button"
             onClick={() => {
@@ -365,9 +369,10 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
           </button>
         )}
 
-        {viewMode === '3d' ? (
+        {enable3d && viewMode === '3d' ? (
           <Product3DMockup
-            src={currentImage}
+            src={images[0] || currentImage}
+            backSrc={images[1] && images[1] !== images[0] ? images[1] : undefined}
             alt={title}
             brand={brand || title}
             unit={unit}
@@ -399,7 +404,7 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
           </div>
         )}
 
-        {images.length > 1 && (
+        {images.length > 1 && viewMode === '2d' && (
           <button
             type="button"
             onClick={() => {
@@ -418,19 +423,20 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
       <div className="px-4 py-3 border-t border-[#D4AF37]/15 bg-[#09090B]/90 flex flex-col items-center gap-2">
         {images.length > 1 && (
           <div className="flex items-center justify-center gap-2 flex-wrap">
-            {images.map((imgUrl, idx) => (
+            {images.slice(0, 2).map((imgUrl, idx) => (
               <button
                 key={idx}
                 type="button"
                 onClick={() => {
                   setActiveIndex(idx);
+                  setViewMode('2d');
                   setIsMagnified(false);
                 }}
-                aria-label={`Select image ${idx + 1}`}
-                className={`h-12 w-12 rounded-xl overflow-hidden border-2 bg-[#F7F4EC] cursor-pointer transition-all ${
-                  idx === activeIndex
+                aria-label={idx === 0 ? 'Select Front image' : 'Select Back image'}
+                className={`relative h-12 w-12 rounded-xl overflow-hidden border-2 bg-[#F7F4EC] cursor-pointer transition-all ${
+                  idx === activeIndex && viewMode === '2d'
                     ? 'border-[#E5B84B] scale-105'
-                    : 'border-[#D4AF37]/25 opacity-70 hover:opacity-100'
+                    : 'border-[#D4AF37]/25 opacity-80 hover:opacity-100'
                 }`}
               >
                 <img
@@ -438,6 +444,9 @@ export const ProductImageLightbox: React.FC<ProductImageLightboxProps> = ({
                   alt=""
                   className="h-full w-full object-contain p-1 mix-blend-multiply"
                 />
+                <span className="absolute bottom-0 inset-x-0 bg-[#09090B]/80 text-[#F4D57B] text-[8px] font-semibold uppercase text-center leading-tight">
+                  {idx === 0 ? 'Front' : 'Back'}
+                </span>
               </button>
             ))}
           </div>

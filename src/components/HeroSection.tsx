@@ -6,11 +6,13 @@ import { PeekingKittenButton } from './PeekingKittenButton';
 interface HeroSectionProps {
   onBookAppointment: () => void;
   onBrowseProducts: () => void;
+  onSelectBrand?: (brandName: string) => void;
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
   onBookAppointment,
   onBrowseProducts,
+  onSelectBrand,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
@@ -110,19 +112,33 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </div>
 
-        {/* Moving Pet Brands Ticker Bar directly under individual cards in Hero */}
+        {/* Moving Pet Brands Ticker Bar seamlessly blending brand logos into obsidian */}
         <div
           aria-label="Popular pet brands stocked at Save The Paws"
-          className="relative z-10 w-full border-y md:border-b-0 border-[#D4AF37]/25 bg-[#09090B]/88 backdrop-blur-sm py-3 md:py-5 overflow-hidden"
+          className="relative z-10 w-full border-y md:border-b-0 border-[#D4AF37]/25 bg-[#09090B]/90 backdrop-blur-md py-3.5 md:py-4.5 overflow-hidden"
         >
-          <div className="animate-brand-ticker items-center gap-8 md:gap-12 px-4 md:px-6">
+          {/* Left & Right obsidian fade vignettes for seamless luxury glide */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 z-20 w-12 md:w-28 bg-gradient-to-r from-[#09090B] via-[#09090B]/80 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-20 w-12 md:w-28 bg-gradient-to-l from-[#09090B] via-[#09090B]/80 to-transparent"
+          />
+
+          <div className="animate-brand-ticker items-center gap-9 md:gap-14 px-6 md:px-10">
             {[...INDIAN_PET_BRANDS, ...INDIAN_PET_BRANDS].map((brand, idx) => (
-              <div
+              <button
                 key={`${brand.name}-${idx}`}
-                className="flex items-center justify-center shrink-0 opacity-90 transition-opacity hover:opacity-100 max-md:scale-90"
+                type="button"
+                onClick={() => (onSelectBrand ? onSelectBrand(brand.name) : onBrowseProducts())}
+                aria-label={`Browse ${brand.name} products`}
+                title={`${brand.name} — ${brand.tagline}`}
+                className="flex items-center justify-center shrink-0 transition-transform duration-200 hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5B84B] cursor-pointer"
               >
-                <BrandLogoMark brandName={brand.name} />
-              </div>
+                <BrandLogoMark brandName={brand.name} size="ticker" />
+              </button>
             ))}
           </div>
         </div>

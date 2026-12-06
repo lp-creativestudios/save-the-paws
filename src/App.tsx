@@ -30,6 +30,23 @@ import {
   resolvePersistedProducts,
   saveProductsToIndexedDb,
 } from './utils/productStorage';
+import {
+  mergeFirestoreCoupons,
+  mergeFirestoreOffers,
+  mergeFirestoreProducts,
+  mergeFirestoreServices,
+} from './utils/firebaseModels';
+import {
+  getOrCreateCustomerProfile,
+  saveCustomerProfileDetails,
+  subscribePublicStoreData,
+} from './utils/firebaseStoreSync';
+import {
+  formatAuthErrorMessage,
+  type CustomerSessionUser,
+  type PendingAuthAction,
+} from './utils/customerAuth';
+import { getPathForPage, resolvePageFromLocation } from './utils/routing';
 import { Header, type AppPage } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { ServicesCarouselSection } from './components/ServicesCarouselSection';
@@ -58,6 +75,12 @@ const CartDrawer = lazy(() =>
 );
 const PromoOfferPopup = lazy(() =>
   import('./components/PromoOfferPopup').then((m) => ({ default: m.PromoOfferPopup }))
+);
+const CustomerAuthModal = lazy(() =>
+  import('./components/CustomerAuthModal').then((m) => ({ default: m.CustomerAuthModal }))
+);
+const CustomerAccountDrawer = lazy(() =>
+  import('./components/CustomerAccountDrawer').then((m) => ({ default: m.CustomerAccountDrawer }))
 );
 
 const PageLoadingFallback = () => (
@@ -95,16 +118,32 @@ export default function App() {
   });
   const [activePage, setActivePage] = useState<AppPage>(() => {
     if (typeof window !== 'undefined') {
-      const paramId = new URLSearchParams(window.location.search).get('product');
-      if (paramId) return 'store';
+      return resolvePageFromLocation(window.location.pathname, window.location.search);
     }
     return 'home';
   });
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [selectedServiceId, setSelectedServiceId] = useState<ServiceId>('general-consultation');
   const [cartOpen, setCartOpen] = useState(false);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Customer Google Sign-In state (Option 2: required before Booking or Add to Cart)
+  const [customerUser, setCustomerUser] = useState<CustomerSessionUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [pendingAuthAction, setPendingAuthAction] = useState<PendingAuthAction | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
+  const [authToast, setAuthToast] = useState('');
+
+  type FirebaseAuthBundle = {
+    auth: typeof import('./firebaseAuth').auth;
+    googleProvider: typeof import('./firebaseAuth').googleProvider;
+    signInWithPopup: typeof import('firebase/auth').signInWithPopup;
+    signOut: typeof import('firebase/auth').signOut;
+  };
+  const authBundleRef = useRef<FirebaseAuthBundle | null>(null);
 
   const [cartItems, setCartItems] = useState<CartItem[]>(() => {
     try {
@@ -201,6 +240,7 @@ export default function App() {
   });
 
   const [activeOfferFilterId, setActiveOfferFilterId] = useState<string | null>(null);
+  const [initialBrandFilter, setInitialBrandFilter] = useState<string | null>(null);
   const [dismissedOfferSig, setDismissedOfferSig] = useState<string>(() => {
     try {
       return window.sessionStorage.getItem(DISMISSED_OFFER_KEY) || '';
@@ -315,6 +355,101 @@ export default function App() {
   }, [coupons]);
 
   useEffect(() => {
+    const unsubscribe = subscribePublicStoreData({
+      onProducts: (remoteDocs) => {
+        if (remoteDocs.length === 0) return;
+        const merged = mergeFirestoreProducts(STORE_PRODUCTS, remoteDocs);
+        productsNeedsPersistRef.current = true;
+        setProductsState(merged);
+      },
+      onServices: (remoteDocs) => {
+        if (remoteDocs.length === 0) return;
+        setServices(mergeFirestoreServices(CLINIC_SERVICES, remoteDocs));
+      },
+      onOffers: (remoteDocs, hasSnapshot) => {
+        if (!hasSnapshot || remoteDocs.length === 0) return;
+        setOffers(
+          sanitizeStoredOffers(mergeFirestoreOffers(createDefaultOffers(), remoteDocs, hasSnapshot))
+        );
+      },
+      onCoupons: (remoteDocs, hasSnapshot) => {
+        if (!hasSnapshot || remoteDocs.length === 0) return;
+        setCoupons(
+          sanitizeStoredCoupons(
+            mergeFirestoreCoupons(DEFAULT_COUPONS, remoteDocs, hasSnapshot),
+            DEFAULT_COUPONS
+          )
+        );
+      },
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Load Firebase Auth lazily after mount and sync verified Google customer sessions
+  useEffect(() => {
+    let active = true;
+    let unsubAuth: (() => void) | null = null;
+
+    void Promise.all([import('./firebaseAuth'), import('firebase/auth')]).then(
+      ([localAuth, fbAuth]) => {
+        if (!active) return;
+        authBundleRef.current = {
+          auth: localAuth.auth,
+          googleProvider: localAuth.googleProvider,
+          signInWithPopup: fbAuth.signInWithPopup,
+          signOut: fbAuth.signOut,
+        };
+
+        unsubAuth = fbAuth.onAuthStateChanged(localAuth.auth, (fbUser) => {
+          if (!active) return;
+          if (fbUser && fbUser.email && fbUser.emailVerified) {
+            const baseUser: CustomerSessionUser = {
+              uid: fbUser.uid,
+              displayName: fbUser.displayName?.trim() || fbUser.email.split('@')[0] || 'Pet Parent',
+              email: fbUser.email.trim().toLowerCase(),
+              photoURL: fbUser.photoURL ?? null,
+              emailVerified: true,
+            };
+            setCustomerUser((prev) =>
+              prev && prev.uid === baseUser.uid ? { ...baseUser, phone: prev.phone } : baseUser
+            );
+
+            void getOrCreateCustomerProfile(fbUser).then((profile) => {
+              if (!active || !profile) return;
+              setCustomerUser((prev) => {
+                if (!prev || prev.uid !== fbUser.uid) return prev;
+                return {
+                  ...prev,
+                  displayName: profile.displayName || prev.displayName,
+                  phone: profile.phone || prev.phone,
+                };
+              });
+            });
+          } else {
+            setCustomerUser(null);
+          }
+        });
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubAuth?.();
+    };
+  }, []);
+
+  const showBriefToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setAuthToast(message);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setAuthToast('');
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
     if (offers.length === 0) return;
     const timer = window.setInterval(() => setOfferClockMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -382,6 +517,18 @@ export default function App() {
     }
   }, [activePage]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const nextPage = resolvePageFromLocation(window.location.pathname, window.location.search);
+      const paramId = new URLSearchParams(window.location.search).get('product');
+      setInitialProductId(paramId);
+      setActivePage(nextPage);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const handleNavigatePage = (
     page: AppPage,
     sectionId?: string,
@@ -399,6 +546,16 @@ export default function App() {
       setInitialProductId(productId);
     }
     setActivePage(page);
+    if (typeof window !== 'undefined') {
+      const targetPath = getPathForPage(page);
+      const targetSearch =
+        page === 'store' && productId ? `?product=${encodeURIComponent(productId)}` : '';
+      const nextUrl = `${targetPath}${targetSearch}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentUrl !== nextUrl) {
+        window.history.pushState(null, '', nextUrl);
+      }
+    }
     if (page === 'home' && sectionId) {
       scrollTimerRef.current = window.setTimeout(() => {
         scrollTimerRef.current = null;
@@ -414,13 +571,157 @@ export default function App() {
     }
   };
 
+  const openSignInPrompt = useCallback((action: PendingAuthAction) => {
+    setPendingAuthAction(action);
+    setAuthError('');
+    setAuthModalOpen(true);
+  }, []);
+
+  const handleContinueWithGoogle = async () => {
+    if (isSigningIn) return;
+    setIsSigningIn(true);
+    setAuthError('');
+
+    try {
+      let bundle = authBundleRef.current;
+      if (!bundle) {
+        const [localAuth, fbAuth] = await Promise.all([
+          import('./firebaseAuth'),
+          import('firebase/auth'),
+        ]);
+        bundle = {
+          auth: localAuth.auth,
+          googleProvider: localAuth.googleProvider,
+          signInWithPopup: fbAuth.signInWithPopup,
+          signOut: fbAuth.signOut,
+        };
+        authBundleRef.current = bundle;
+      }
+
+      const credential = await bundle.signInWithPopup(bundle.auth, bundle.googleProvider);
+      const fbUser = credential.user;
+      if (!fbUser.email || !fbUser.emailVerified) {
+        await bundle.signOut(bundle.auth);
+        setAuthError('Please sign in with a verified Google account to continue.');
+        setIsSigningIn(false);
+        return;
+      }
+
+      const nextUser: CustomerSessionUser = {
+        uid: fbUser.uid,
+        displayName: fbUser.displayName?.trim() || fbUser.email.split('@')[0] || 'Pet Parent',
+        email: fbUser.email.trim().toLowerCase(),
+        photoURL: fbUser.photoURL ?? null,
+        emailVerified: true,
+      };
+      setCustomerUser((prev) =>
+        prev && prev.uid === nextUser.uid ? { ...nextUser, phone: prev.phone } : nextUser
+      );
+
+      const actionToReplay = pendingAuthAction;
+      setAuthModalOpen(false);
+      setPendingAuthAction(null);
+      setIsSigningIn(false);
+
+      // Hydrate saved profile details in the background
+      void getOrCreateCustomerProfile(fbUser).then((profile) => {
+        if (!profile) return;
+        setCustomerUser((prev) => {
+          if (!prev || prev.uid !== fbUser.uid) return prev;
+          return {
+            ...prev,
+            displayName: profile.displayName || prev.displayName,
+            phone: profile.phone || prev.phone,
+          };
+        });
+      });
+
+      // Automatically complete the customer's interrupted action
+      if (actionToReplay?.type === 'book-service') {
+        setSelectedServiceId(actionToReplay.serviceId);
+        setBookingModalOpen(true);
+      } else if (actionToReplay?.type === 'add-to-cart') {
+        setCartItems((prev) => addToCart(prev, actionToReplay.product));
+        showBriefToast(`Added ${actionToReplay.product.name} to your cart`);
+      } else if (actionToReplay?.type === 'open-cart') {
+        setCartOpen(true);
+      } else {
+        showBriefToast(`Welcome, ${nextUser.displayName.split(' ')[0]}!`);
+      }
+    } catch (error) {
+      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+      setAuthError(formatAuthErrorMessage(error, ua));
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleCustomerSignOut = async () => {
+    setAccountDrawerOpen(false);
+    try {
+      const bundle = authBundleRef.current;
+      if (bundle) {
+        await bundle.signOut(bundle.auth);
+      }
+    } catch {
+      // Ignore sign-out errors
+    } finally {
+      setCustomerUser(null);
+    }
+  };
+
+  const handleSaveCustomerPhone = async (phone: string, displayName: string) => {
+    if (!customerUser) return;
+    setCustomerUser((prev) => (prev ? { ...prev, phone, displayName: displayName || prev.displayName } : prev));
+    await saveCustomerProfileDetails({
+      uid: customerUser.uid,
+      email: customerUser.email,
+      displayName: displayName || customerUser.displayName,
+      phone,
+    });
+  };
+
+  const handleProfileDetailsUsed = useCallback(
+    (name: string, phone: string) => {
+      if (!customerUser) return;
+      const cleanPhone = phone.replace(/\D/g, '').slice(0, 10);
+      const cleanName = name.trim() || customerUser.displayName;
+      if (cleanPhone.length === 10 && cleanPhone !== customerUser.phone) {
+        setCustomerUser((prev) => (prev ? { ...prev, phone: cleanPhone } : prev));
+      }
+      void saveCustomerProfileDetails({
+        uid: customerUser.uid,
+        email: customerUser.email,
+        displayName: cleanName,
+        phone: cleanPhone.length === 10 ? cleanPhone : customerUser.phone,
+      });
+    },
+    [customerUser]
+  );
+
   const handleOpenBooking = (serviceId: ServiceId = 'general-consultation') => {
+    if (!customerUser) {
+      const matched = services.find((s) => s.id === serviceId);
+      openSignInPrompt({
+        type: 'book-service',
+        serviceId,
+        serviceName: matched?.name,
+      });
+      return;
+    }
     setSelectedServiceId(serviceId);
     setBookingModalOpen(true);
   };
 
-  const handleAddToCart = (product: StoreProduct) => {
+  const handleAddToCart = (product: StoreProduct): boolean => {
+    if (!customerUser) {
+      openSignInPrompt({
+        type: 'add-to-cart',
+        product,
+      });
+      return false;
+    }
     setCartItems((prev) => addToCart(prev, product));
+    return true;
   };
 
   const handleUpdateCartQuantity = (productId: string, delta: number) => {
@@ -443,6 +744,18 @@ export default function App() {
     setInitialProductId(null);
   }, []);
 
+  const handleClearInitialBrand = useCallback(() => {
+    setInitialBrandFilter(null);
+  }, []);
+
+  const handleSelectBrandFromHero = (brandName: string) => {
+    const hasStockedMatch = products.some(
+      (p) => p.brand.toLowerCase() === brandName.toLowerCase()
+    );
+    setInitialBrandFilter(hasStockedMatch ? brandName : null);
+    handleNavigatePage('store');
+  };
+
   return (
     <>
       <div
@@ -454,6 +767,9 @@ export default function App() {
           onNavigatePage={handleNavigatePage}
           cartCount={itemCount}
           onOpenCart={() => setCartOpen(true)}
+          customerUser={customerUser}
+          onOpenSignIn={() => openSignInPrompt({ type: 'sign-in' })}
+          onOpenAccount={() => setAccountDrawerOpen(true)}
         />
 
         {activePage === 'home' && (
@@ -461,6 +777,7 @@ export default function App() {
             <HeroSection
               onBookAppointment={() => handleOpenBooking('general-consultation')}
               onBrowseProducts={() => handleNavigatePage('store')}
+              onSelectBrand={handleSelectBrandFromHero}
             />
 
             <ServicesCarouselSection
@@ -503,6 +820,8 @@ export default function App() {
               onClearOfferFilter={handleClearOfferFilter}
               initialProductId={initialProductId}
               onClearInitialProduct={handleClearInitialProduct}
+              initialBrand={initialBrandFilter}
+              onClearInitialBrand={handleClearInitialBrand}
               onBackHome={() => handleNavigatePage('home', 'store')}
               onAddToCart={handleAddToCart}
               cartCount={itemCount}
@@ -523,8 +842,6 @@ export default function App() {
         {activePage === 'admin' && (
           <Suspense fallback={<PageLoadingFallback />}>
             <AdminPage
-              adminToken={adminToken}
-              onAdminTokenChange={setAdminToken}
               products={products}
               onUpdateProducts={setProducts}
               services={services}
@@ -559,6 +876,17 @@ export default function App() {
             isOpen={bookingModalOpen}
             initialServiceId={selectedServiceId}
             services={services}
+            customerUser={customerUser}
+            onProfileDetailsUsed={handleProfileDetailsUsed}
+            onRequireSignIn={() => {
+              setBookingModalOpen(false);
+              const matched = services.find((s) => s.id === selectedServiceId);
+              openSignInPrompt({
+                type: 'book-service',
+                serviceId: selectedServiceId,
+                serviceName: matched?.name,
+              });
+            }}
             onClose={() => setBookingModalOpen(false)}
           />
         </Suspense>
@@ -570,6 +898,12 @@ export default function App() {
             isOpen={cartOpen}
             items={cartItems}
             coupons={coupons}
+            customerUser={customerUser}
+            onProfileDetailsUsed={handleProfileDetailsUsed}
+            onRequireSignIn={() => {
+              setCartOpen(false);
+              openSignInPrompt({ type: 'open-cart' });
+            }}
             onClose={() => setCartOpen(false)}
             onUpdateQuantity={handleUpdateCartQuantity}
             onRemoveItem={handleRemoveCartItem}
@@ -577,6 +911,48 @@ export default function App() {
             onBrowseStore={() => handleNavigatePage('store')}
           />
         </Suspense>
+      )}
+
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <CustomerAuthModal
+            isOpen={authModalOpen}
+            pendingAction={pendingAuthAction}
+            isSigningIn={isSigningIn}
+            errorMessage={authError}
+            onContinueWithGoogle={() => void handleContinueWithGoogle()}
+            onClose={() => {
+              if (!isSigningIn) {
+                setAuthModalOpen(false);
+                setAuthError('');
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {accountDrawerOpen && customerUser && (
+        <Suspense fallback={null}>
+          <CustomerAccountDrawer
+            isOpen={accountDrawerOpen}
+            user={customerUser}
+            onClose={() => setAccountDrawerOpen(false)}
+            onSignOut={() => void handleCustomerSignOut()}
+            onSavePhone={handleSaveCustomerPhone}
+            onBookAppointment={() => handleOpenBooking('general-consultation')}
+            onBrowseStore={() => handleNavigatePage('store')}
+          />
+        </Suspense>
+      )}
+
+      {authToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[#D4AF37]/55 bg-[#121218]/95 px-4 py-2 text-xs font-semibold text-[#F4D57B] shadow-[0_12px_36px_rgba(0,0,0,0.75)] backdrop-blur-md"
+        >
+          {authToast}
+        </div>
       )}
     </>
   );

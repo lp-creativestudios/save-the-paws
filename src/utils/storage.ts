@@ -27,11 +27,37 @@ export function isSafeImageUrl(url: unknown): url is string {
   return false;
 }
 
+const LEGACY_ASSET_REMAP: Record<string, string> = {
+  '/assets/aistudio/Transperant_Logo_3340f930.png': '/assets/brand-logo-transparent.webp',
+  '/assets/aistudio/Save_the_Paws_LOGO_90804152.png': '/assets/brand-logo-solid.webp',
+  '/assets/aistudio/Grooming_73e02d94.png': '/assets/aistudio/Grooming_73e02d94.webp',
+  '/assets/aistudio/Hero_Banner_1635dacb.png': '/assets/aistudio/Hero_Banner_1635dacb.webp',
+  '/assets/aistudio/Vaccination_ab75cd41.png': '/assets/aistudio/Vaccination_ab75cd41.webp',
+  '/assets/aistudio/Temporary_Stay_7ed810a9.png': '/assets/aistudio/Temporary_Stay_7ed810a9.webp',
+  '/assets/aistudio/General_Consultation_83a002be.png': '/assets/aistudio/General_Consultation_83a002be.webp',
+  '/assets/aistudio/Deworming_bfe52c46.png': '/assets/aistudio/Deworming_bfe52c46.webp',
+  '/assets/aistudio/Store_front_8e2f20e2.png': '/assets/aistudio/Store_front_8e2f20e2.webp',
+  '/assets/peeking_kitten.png': '/assets/peeking_kitten.webp',
+  '/assets/peeking_puppy.png': '/assets/peeking_puppy.webp',
+  '/src/assets/images/founder_portrait_1795530985625.jpg': '/assets/founder-portrait.webp',
+  '/src/assets/images/service_surgery_1795530988955.jpg': '/assets/service-surgery.webp',
+};
+
+const LEGACY_PRODUCT_PNG_RE = /^\/assets\/products\/([a-z0-9-]+)\.png$/i;
+
+export function normalizeLegacyAssetPath(url: string): string {
+  const mapped = LEGACY_ASSET_REMAP[url];
+  if (mapped) return mapped;
+  const prodMatch = LEGACY_PRODUCT_PNG_RE.exec(url);
+  if (prodMatch) return `/assets/products/${prodMatch[1]}.webp`;
+  return url;
+}
+
 export function sanitizeImageUrl(url: unknown, fallback: string): string {
   if (!isSafeImageUrl(url)) return fallback;
   const trimmed = url.trim();
   if (trimmed.includes('images.unsplash.com')) return fallback;
-  return trimmed;
+  return normalizeLegacyAssetPath(trimmed);
 }
 
 const VALID_SERVICE_IDS = new Set<ServiceId>([
@@ -114,8 +140,8 @@ export function sanitizeStoredCart(raw: unknown): CartItem[] {
 
     const fallbackImg =
       prod.petCategory === 'cat'
-        ? '/assets/products/cat-whiskas-ocean-fish.png'
-        : '/assets/products/dog-drools-focus-puppy.png';
+        ? '/assets/products/cat-whiskas-ocean-fish.webp'
+        : '/assets/products/dog-drools-focus-puppy.webp';
 
     const sanitizedProduct: StoreProduct = {
       ...(prod as unknown as StoreProduct),
@@ -203,9 +229,13 @@ export function sanitizeStoredOrders(raw: unknown): PickupOrder[] {
     if (!Number.isFinite(total) || !Number.isFinite(subtotal)) continue;
 
     const status =
-      obj.status === 'Completed' || obj.status === 'Cancelled'
+      obj.status === 'Pending' ||
+      obj.status === 'Confirmed' ||
+      obj.status === 'Ready for Pickup' ||
+      obj.status === 'Completed' ||
+      obj.status === 'Cancelled'
         ? obj.status
-        : 'Ready for Pickup';
+        : 'Pending';
 
     clean.push({
       orderId: obj.orderId,
@@ -213,6 +243,7 @@ export function sanitizeStoredOrders(raw: unknown): PickupOrder[] {
         typeof obj.createdAt === 'string' && obj.createdAt
           ? obj.createdAt
           : new Date().toISOString(),
+      updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
       customerName: obj.customerName,
       customerPhone: obj.customerPhone,
       customerEmail:
@@ -232,6 +263,8 @@ export function sanitizeStoredOrders(raw: unknown): PickupOrder[] {
           typeof totals.appliedPromo === 'string' ? totals.appliedPromo : undefined,
       },
       status,
+      staffNotes: typeof obj.staffNotes === 'string' ? obj.staffNotes : undefined,
+      updatedBy: typeof obj.updatedBy === 'string' ? obj.updatedBy : undefined,
     });
   }
 

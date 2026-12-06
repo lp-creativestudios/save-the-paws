@@ -43,6 +43,9 @@ export const CLINIC_INFO = {
   phoneDisplay: '98044 42232',
   phoneDial: '+919804442232',
   whatsappUrl: 'https://wa.me/919804442232',
+  // Temporary WhatsApp recipient for Booking & Pickup Order confirmations (swap to client's number later)
+  bookingOrdersWhatsappNumber: '916290449737',
+  bookingOrdersWhatsappDisplay: '+91 6290449737',
   email: 'savethepaws2026@gmail.com',
   address:
     'Block - B, Mollargate Rd, beside Kasturi Memorial Hospital, Santoshpur Govt Colony, Rampur, Santoshpur, Kolkata, Maheshtala, West Bengal 700142',
@@ -70,16 +73,16 @@ export const CLINIC_INFO = {
     name: 'Save The Paws Founder & Veterinary Team',
     role: 'Clinic Director & Lead Veterinary Care · Santoshpur, Kolkata',
     bio: 'Founded with a singular dedication to ethical, stress-free companion care in Santoshpur, Save The Paws pairs experienced veterinary diagnostics with an authentic neighborhood pet store. Pet parents know us for gentle hands, transparent guidance, hygienic treatment suites, and genuine affection for every dog and cat who walks through our doors.',
-    image: '/src/assets/images/founder_portrait_1795530985625.jpg',
+    image: '/assets/founder-portrait.webp',
   },
 };
 
 export const HERO_STATS: StatMetric[] = [
   {
-    id: 'customers',
-    value: '5000+',
-    label: 'Happy Customers',
-    detail: 'Pet families across South Kolkata & Maheshtala',
+    id: 'legacy',
+    value: '4',
+    label: 'Years of Legacy',
+    detail: 'Trusted veterinary care & pet nutrition in Santoshpur',
   },
   {
     id: 'brands',
@@ -189,7 +192,7 @@ export const CLINIC_SERVICES: ClinicService[] = [
       'Spay, neuter & soft-tissue procedures',
       'Post-op dressing & pain management',
     ],
-    image: '/src/assets/images/service_surgery_1795530988955.jpg',
+    image: '/assets/service-surgery.webp',
     iconKey: 'surgery',
   },
   {
@@ -296,14 +299,18 @@ export const GOOGLE_REVIEWS: GoogleReview[] = [
 ];
 
 export const INDIAN_PET_BRANDS: PetBrandLogo[] = [
-  { name: 'Drools', tagline: 'Real Chicken Nutrition' },
-  { name: 'Farmina', tagline: 'Natural & Delicious' },
-  { name: 'Me-O', tagline: 'Complete Cat Care' },
-  { name: 'Pedigree', tagline: 'Everyday Canine Vitality' },
-  { name: 'Purina', tagline: 'Expert Pet Nutrition' },
   { name: 'Royal Canin', tagline: 'Tailored Health Nutrition' },
+  { name: 'Drools', tagline: 'Feed Real. Feed Clean.' },
+  { name: 'Purina', tagline: 'Expert Pet Nutrition' },
+  { name: 'Pedigree', tagline: 'Feed The Good' },
+  { name: 'Himalaya', tagline: 'Wellness Since 1930' },
+  { name: 'Whiskas', tagline: 'Balanced Feline Meals' },
   { name: 'Sheba', tagline: 'Gourmet Cat Entrees' },
   { name: 'Signature', tagline: 'Holistic Pet Diets' },
-  { name: 'TopTail', tagline: 'Herbal Care & Hygiene' },
-  { name: 'Whiskas', tagline: 'Balanced Feline Meals' },
+  { name: 'TopTail', tagline: 'Playful Pet Nutrition' },
+  { name: 'Me-O', tagline: 'Complete Cat Care' },
+  { name: 'Temptations', tagline: 'Irresistible Cat Treats' },
+  { name: 'Kitty Yums', tagline: 'Complete Feline Meals' },
+  { name: 'Avant Furst', tagline: 'Premium Pet Essentials' },
 ];
+

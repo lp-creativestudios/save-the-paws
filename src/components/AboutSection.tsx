@@ -52,7 +52,7 @@ export const AboutSection: React.FC = () => {
             <div className="absolute left-2 top-2 md:left-4 md:top-4 z-10 max-w-[162px] md:max-w-[270px] rounded-lg md:rounded-xl border border-[#D4AF37]/50 bg-[#101014]/94 p-2 md:p-4 shadow-2xl backdrop-blur-md">
               <div className="flex items-start gap-1.5 md:gap-2.5">
                 <span className="md:hidden shrink-0">
-                  <BrandLogo variant="dark" size={24} />
+                  <BrandLogo variant="dark" size={30} />
                 </span>
                 <span className="hidden md:inline-flex shrink-0">
                   <BrandLogo variant="dark" size={46} />

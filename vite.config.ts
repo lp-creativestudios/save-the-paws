@@ -38,6 +38,15 @@ export default defineConfig(() => {
         output: {
           manualChunks(id) {
             if (id.includes('node_modules/three')) return 'three-vendor';
+            if (
+              id.includes('node_modules/@firebase/auth') ||
+              id.includes('node_modules/firebase/auth')
+            ) {
+              return 'firebase-auth-vendor';
+            }
+            if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
+              return 'firebase-vendor';
+            }
             if (id.includes('node_modules/lucide-react')) return 'icons-vendor';
             if (
               id.includes('node_modules/react/') ||

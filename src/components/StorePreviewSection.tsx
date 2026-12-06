@@ -5,6 +5,7 @@ import {
   applyActiveOfferToResolvedProduct,
   type DiscountOffer,
 } from '../utils/offers';
+import { isProduct3dMockupEnabled, resolveProductFrontBackImages } from '../utils/product3d';
 import { PeekingKittenButton } from './PeekingKittenButton';
 import { ProductImageLightbox } from './ProductImageViewer';
 import { Product3DMockup } from './Product3DMockup';
@@ -13,7 +14,7 @@ interface StorePreviewSectionProps {
   products?: StoreProduct[];
   offers?: DiscountOffer[];
   nowMs?: number;
-  onAddToCart: (product: StoreProduct) => void;
+  onAddToCart: (product: StoreProduct) => boolean | void;
   onOpenStore: (productId?: string) => void;
 }
 
@@ -37,6 +38,7 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
     brand: string;
     unit: string;
     subCategory: string;
+    enable3d: boolean;
   } | null>(null);
 
   const getActiveVariant = (product: StoreProduct): ProductVariant | undefined => {
@@ -53,7 +55,8 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
       offers,
       nowMs
     );
-    onAddToCart(resolved);
+    const added = onAddToCart(resolved);
+    if (added === false) return;
     setAddedId(resolved.id);
     window.setTimeout(() => {
       setAddedId((curr) => (curr === resolved.id ? null : curr));
@@ -143,6 +146,7 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
                 {/* Seamless Floating 3D Packaging Mockup — Hover to Magnify, Click/Touch to Open Full-Screen */}
                 <Product3DMockup
                   src={resolvedProduct.image}
+                  backSrc={resolveProductFrontBackImages(resolvedProduct.image, product.images).backImage}
                   alt={`${product.brand} ${product.name}`}
                   brand={product.brand}
                   unit={resolvedProduct.unit}
@@ -150,6 +154,7 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
                   fallbackLabel={product.brand}
                   broken={imgBroken}
                   soldOut={isSoldOut}
+                  enable3d={isProduct3dMockupEnabled(product)}
                   zoomScale={1.75}
                   variant="floating"
                   showHintBadge={false}
@@ -174,6 +179,7 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
                       brand: product.brand,
                       unit: resolvedProduct.unit,
                       subCategory: product.subCategory,
+                      enable3d: isProduct3dMockupEnabled(product),
                     });
                   }}
                 />
@@ -267,6 +273,7 @@ export const StorePreviewSection: React.FC<StorePreviewSectionProps> = ({
         brand={lightboxState?.brand}
         unit={lightboxState?.unit}
         subCategory={lightboxState?.subCategory}
+        enable3d={lightboxState?.enable3d ?? true}
         onClose={() => setLightboxState(null)}
       />
     </section>

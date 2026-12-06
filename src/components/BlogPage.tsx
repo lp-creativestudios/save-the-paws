@@ -49,7 +49,7 @@ const BLOG_POSTS: BlogPost[] = [
       'Our vet-curated store in Santoshpur stocks 100% genuine brands including Royal Canin, Pedigree, Whiskas, Drools, Farmina N&D, and Orijen. High-protein diets support muscle tone, while omega fatty acids nourish a glossy, shedding-free coat.',
       'Drop by our physical store or consult our veterinary nutritionists for personalized diet charts tailored to your pet’s age, weight, and lifestyle.'
     ],
-    image: '/assets/products/cat-royal-canin-persian.png',
+    image: '/assets/products/cat-royal-canin-persian.webp',
   },
   {
     id: 'post-3',

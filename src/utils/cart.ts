@@ -248,8 +248,8 @@ export function sanitizeStoredProducts(
       const fallbackImg =
         fallbackProduct?.image ||
         (product.petCategory === 'cat'
-          ? '/assets/products/cat-whiskas-ocean-fish.png'
-          : '/assets/products/dog-drools-focus-puppy.png');
+          ? '/assets/products/cat-whiskas-ocean-fish.webp'
+          : '/assets/products/dog-drools-focus-puppy.webp');
 
       const nextImage = sanitizeImageUrl(product.image, fallbackImg);
       const nextSubCategory = normalizeSubCategory(product, fallbackProduct);
@@ -273,6 +273,9 @@ export function sanitizeStoredProducts(
         image: nextImage,
         ...(nextImages ? { images: nextImages } : {}),
         ...(nextVariants ? { variants: nextVariants } : {}),
+        ...(typeof product.use3dMockup === 'boolean'
+          ? { use3dMockup: product.use3dMockup }
+          : {}),
       };
     });
 }

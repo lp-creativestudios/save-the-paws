@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GoogleReview } from '../data/clinicData';
 import { detectSoftwareGl } from '../utils/webgl';
+import { BRAND_LOGO_TRANSPARENT_URL } from './BrandLogo';
 
 interface ReviewsBookCanvasProps {
   reviews: GoogleReview[];
@@ -82,8 +83,8 @@ function drawCoverCanvas(
   ctx.fillRect(cx - 250, cy - 250, 500, 500);
 
   if (logoImage && logoImage.naturalWidth > 0 && logoImage.naturalHeight > 0) {
-    const maxW = 360;
-    const maxH = 420;
+    const maxW = 400;
+    const maxH = 400;
     const aspect = logoImage.naturalWidth / logoImage.naturalHeight;
     let drawW = maxW;
     let drawH = maxW / aspect;
@@ -91,10 +92,31 @@ function drawCoverCanvas(
       drawH = maxH;
       drawW = maxH * aspect;
     }
+    const drawX = cx - drawW / 2;
+    const drawY = cy - drawH / 2;
+
+    // Crisp circular ivory medallion inside the gold ring so dark tagline stays legible on black leather
     ctx.save();
-    ctx.shadowColor = 'rgba(229, 184, 75, 0.35)';
-    ctx.shadowBlur = 18;
-    ctx.drawImage(logoImage, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    ctx.shadowColor = 'rgba(229, 184, 75, 0.42)';
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = '#FFFDF8';
+    ctx.beginPath();
+    ctx.ellipse(
+      drawX + drawW * 0.5125,
+      drawY + drawH * 0.515,
+      drawW * 0.398,
+      drawH * 0.435,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = 10;
+    ctx.drawImage(logoImage, drawX, drawY, drawW, drawH);
     ctx.restore();
   } else {
     ctx.fillStyle = '#F4D57B';
@@ -1027,7 +1049,7 @@ export const ReviewsBookCanvas: React.FC<ReviewsBookCanvasProps> = ({
       coverAsset.redraw(logoImg);
       scheduleFrame();
     };
-    logoImg.src = '/assets/STP_Logo_transparent.png';
+    logoImg.src = BRAND_LOGO_TRANSPARENT_URL;
 
     // Initial render synced with current spread/open state
     requestSceneUpdateRef.current(stateRef.current.spreadIndex, stateRef.current.isBookOpen);

@@ -1,192 +1,287 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  loadBlendedBrandLogoDataUrl,
+  type BrandBlendOptions,
+} from '../utils/brandLogoBlend';
 
-export const BrandLogoMark: React.FC<{ brandName: string }> = ({ brandName }) => {
-  switch (brandName) {
-    case 'Royal Canin':
-      return (
-        <svg width="168" height="44" viewBox="0 0 168 44" role="img" aria-label="Royal Canin" className="h-9 w-auto">
-          <path d="M10 18L13 10L19 15L23 8L27 15L33 10L36 18Z" fill="#F23844" />
-          <rect x="10" y="20" width="26" height="2.5" rx="1" fill="#F23844" />
-          <text x="44" y="23" fill="#F23844" fontFamily="Georgia, serif" fontWeight="700" fontSize="15" letterSpacing="1.2">
-            ROYAL CANIN
-          </text>
-          <rect x="44" y="27" width="114" height="1.5" fill="#D4AF37" opacity="0.55" />
-        </svg>
-      );
+export interface BrandLogoConfig {
+  src: string;
+  blend: BrandBlendOptions;
+  /** Optical height in the Hero ticker bar so wide marks and tall emblems share equal visual weight */
+  tickerHeightClass: string;
+  /** Optical height in the Store Page compact brand filter bar */
+  compactHeightClass: string;
+  /** Optional subtle edge separation filter (e.g. rim glow for dark-edged TopTail emblem) */
+  extraClass?: string;
+}
 
-    case 'Pedigree':
-      return (
-        <svg width="146" height="44" viewBox="0 0 146 44" role="img" aria-label="Pedigree" className="h-9 w-auto">
-          <path d="M8 10H138L131 32H15L8 10Z" fill="#FDB913" />
-          <path d="M12 13H134L129 29H17L12 13Z" stroke="#1E3A8A" strokeWidth="1.5" fill="none" />
-          <text x="73" y="25.5" textAnchor="middle" fill="#1E3A8A" fontFamily="system-ui, sans-serif" fontWeight="900" fontStyle="italic" fontSize="16" letterSpacing="0.5">
-            Pedigree
-          </text>
-        </svg>
-      );
+export const BRAND_LOGO_ASSETS: Record<string, BrandLogoConfig> = {
+  TopTail: {
+    src: '/assets/aistudio/image_79c17df1.png',
+    blend: {
+      mode: 'keep-alpha',
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[38px] md:h-[46px]',
+    compactHeightClass: 'h-[28px] md:h-[34px]',
+    extraClass: 'drop-shadow-[0_0_2px_rgba(255,255,255,0.45)]',
+  },
+  'Royal Canin': {
+    src: '/assets/aistudio/image_08e39542.png',
+    blend: {
+      mode: 'global',
+      tolerance: 42,
+      feather: 36,
+      brightnessBoost: 1.22,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[28px] md:h-[34px]',
+    compactHeightClass: 'h-[22px] md:h-[26px]',
+  },
+  Purina: {
+    src: '/assets/aistudio/image_b1c25fff.png',
+    blend: {
+      mode: 'flood',
+      tolerance: 32,
+      feather: 22,
+      removeDarkBar: true,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[24px] md:h-[28px]',
+    compactHeightClass: 'h-[19px] md:h-[23px]',
+  },
+  Drools: {
+    src: '/assets/aistudio/image_87214688.png',
+    blend: {
+      mode: 'global',
+      tolerance: 62,
+      feather: 38,
+      brightnessBoost: 1.08,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[34px] md:h-[42px]',
+    compactHeightClass: 'h-[26px] md:h-[31px]',
+  },
+  Pedigree: {
+    src: '/assets/aistudio/image_095ca9dd.png',
+    blend: {
+      mode: 'global',
+      tolerance: 62,
+      feather: 36,
+      liftDarkNeutralToLight: [248, 243, 232],
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[40px] md:h-[48px]',
+    compactHeightClass: 'h-[30px] md:h-[36px]',
+  },
+  Whiskas: {
+    src: '/assets/aistudio/image_c703e882.png',
+    blend: {
+      mode: 'flood',
+      tolerance: 48,
+      feather: 28,
+      dissolveWhiskasGlow: true,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[36px] md:h-[44px]',
+    compactHeightClass: 'h-[26px] md:h-[32px]',
+  },
+  Temptations: {
+    src: '/assets/aistudio/image_39935aea.png',
+    blend: {
+      mode: 'flood',
+      tolerance: 30,
+      feather: 20,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[34px] md:h-[40px]',
+    compactHeightClass: 'h-[25px] md:h-[30px]',
+  },
+  Sheba: {
+    src: '/assets/aistudio/image_26ba189d.png',
+    blend: {
+      mode: 'global',
+      tolerance: 36,
+      feather: 28,
+      recolorToLight: [245, 239, 230],
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[38px] md:h-[46px]',
+    compactHeightClass: 'h-[28px] md:h-[34px]',
+  },
+  'Avant Furst': {
+    src: '/assets/aistudio/image_6f6eb805.png',
+    blend: {
+      mode: 'global',
+      tolerance: 36,
+      feather: 28,
+      liftDarkNeutralToLight: [245, 239, 230],
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[38px] md:h-[46px]',
+    compactHeightClass: 'h-[28px] md:h-[34px]',
+  },
+  'Kitty Yums': {
+    src: '/assets/aistudio/image_b31898fe.png',
+    blend: {
+      mode: 'global',
+      tolerance: 38,
+      feather: 28,
+      recolorToLight: [245, 239, 230],
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[25px] md:h-[30px]',
+    compactHeightClass: 'h-[19px] md:h-[23px]',
+  },
+  Himalaya: {
+    src: '/assets/aistudio/image_65fd1c52.png',
+    blend: {
+      mode: 'global',
+      tolerance: 72,
+      feather: 36,
+      brightnessBoost: 1.45,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[28px] md:h-[35px]',
+    compactHeightClass: 'h-[22px] md:h-[27px]',
+  },
+  'Himalaya Pet': {
+    src: '/assets/aistudio/image_65fd1c52.png',
+    blend: {
+      mode: 'global',
+      tolerance: 72,
+      feather: 36,
+      brightnessBoost: 1.45,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[28px] md:h-[35px]',
+    compactHeightClass: 'h-[22px] md:h-[27px]',
+  },
+  Signature: {
+    src: '/assets/aistudio/image_9230a465.png',
+    blend: {
+      mode: 'global',
+      tolerance: 54,
+      feather: 32,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[24px] md:h-[29px]',
+    compactHeightClass: 'h-[18px] md:h-[22px]',
+  },
+  'Me-O': {
+    src: '/assets/aistudio/image_472fedaa.png',
+    blend: {
+      mode: 'global',
+      tolerance: 58,
+      feather: 34,
+      liftDarkNeutralToLight: [248, 243, 232],
+      brightnessBoost: 1.1,
+      autoCrop: true,
+    },
+    tickerHeightClass: 'h-[34px] md:h-[42px]',
+    compactHeightClass: 'h-[26px] md:h-[31px]',
+  },
+};
 
-    case 'Whiskas':
-      return (
-        <svg width="148" height="44" viewBox="0 0 148 44" role="img" aria-label="Whiskas" className="h-9 w-auto">
-          <path d="M12 14L15 8L20 13H26L31 8L34 14C36 18 35 28 23 30C11 28 10 18 12 14Z" fill="#B54DA6" />
-          <circle cx="19" cy="19" r="1.4" fill="#FFF" />
-          <circle cx="27" cy="19" r="1.4" fill="#FFF" />
-          <text x="42" y="27" fill="#C964BA" fontFamily="system-ui, sans-serif" fontWeight="800" fontSize="18" letterSpacing="-0.2">
-            whiskas
-          </text>
-        </svg>
-      );
+export interface BrandLogoMarkProps {
+  brandName: string;
+  size?: 'ticker' | 'compact';
+  active?: boolean;
+}
 
-    case 'Drools':
-      return (
-        <svg width="132" height="44" viewBox="0 0 132 44" role="img" aria-label="Drools" className="h-9 w-auto">
-          <rect x="6" y="10" width="120" height="24" rx="12" fill="#C8102E" />
-          <text x="66" y="27" textAnchor="middle" fill="#FFFFFF" fontFamily="system-ui, sans-serif" fontWeight="900" fontSize="17" letterSpacing="1.2">
-            DROOLS
-          </text>
-        </svg>
-      );
+export const BrandLogoMark: React.FC<BrandLogoMarkProps> = ({
+  brandName,
+  size = 'ticker',
+  active = false,
+}) => {
+  const config = BRAND_LOGO_ASSETS[brandName];
+  const [blendedSrc, setBlendedSrc] = useState<string | null>(null);
+  const [imgFailed, setImgFailed] = useState(false);
 
-    case 'Farmina':
-    case 'Farmina N&D':
-      return (
-        <svg width="160" height="44" viewBox="0 0 160 44" role="img" aria-label="Farmina N&D" className="h-9 w-auto">
-          <circle cx="20" cy="22" r="12" fill="#3E9B55" />
-          <path d="M15 24C16 17 22 14 27 14C26 20 22 25 15 24Z" fill="#E6F2E8" />
-          <text x="38" y="21" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="14" letterSpacing="0.8">
-            Farmina
-          </text>
-          <text x="38" y="33" fill="#63C87B" fontFamily="system-ui, sans-serif" fontWeight="800" fontSize="11" letterSpacing="1.4">
-            N&amp;D NATURAL
-          </text>
-        </svg>
-      );
+  useEffect(() => {
+    if (!config) {
+      setBlendedSrc(null);
+      return;
+    }
 
-    case 'Me-O':
-      return (
-        <svg width="118" height="44" viewBox="0 0 118 44" role="img" aria-label="Me-O" className="h-9 w-auto">
-          <path d="M12 13L15 8L19 12H25L29 8L32 13C34 19 31 28 22 28C13 28 10 19 12 13Z" fill="#EF3A3A" />
-          <text x="40" y="28" fill="#FAF5E8" fontFamily="system-ui, sans-serif" fontWeight="900" fontSize="20" letterSpacing="-0.5">
-            Me-O
-          </text>
-        </svg>
-      );
+    let cancelled = false;
+    setImgFailed(false);
 
-    case 'Himalaya Pet':
-      return (
-        <svg width="156" height="44" viewBox="0 0 156 44" role="img" aria-label="Himalaya Pet" className="h-9 w-auto">
-          <path d="M12 26C12 16 20 11 29 11C28 20 22 26 12 26Z" fill="#18A886" />
-          <path d="M16 28C21 23 26 20 31 19C30 25 24 30 16 28Z" fill="#F28A38" />
-          <text x="38" y="24" fill="#30C4A0" fontFamily="Georgia, serif" fontWeight="700" fontSize="16" letterSpacing="0.4">
-            Himalaya
-          </text>
-          <text x="38" y="34" fill="#D4AF37" fontFamily="system-ui, sans-serif" fontWeight="700" fontSize="8.5" letterSpacing="1.6">
-            COMPANION CARE
-          </text>
-        </svg>
-      );
+    loadBlendedBrandLogoDataUrl(config.src, config.blend)
+      .then((dataUrl) => {
+        if (!cancelled) {
+          setBlendedSrc(dataUrl);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setImgFailed(true);
+        }
+      });
 
-    case 'Purepet':
-      return (
-        <svg width="136" height="44" viewBox="0 0 136 44" role="img" aria-label="Purepet" className="h-9 w-auto">
-          <circle cx="19" cy="22" r="10" fill="#4F8FE3" />
-          <circle cx="19" cy="22" r="4.5" fill="#F28C28" />
-          <text x="36" y="27" fill="#6AA8F7" fontFamily="system-ui, sans-serif" fontWeight="800" fontSize="18" letterSpacing="0.2">
-            Purepet
-          </text>
-        </svg>
-      );
+    return () => {
+      cancelled = true;
+    };
+  }, [config]);
 
-    case 'Acana':
-      return (
-        <svg width="134" height="44" viewBox="0 0 134 44" role="img" aria-label="Acana" className="h-9 w-auto">
-          <path d="M10 30L20 12L30 30H10Z" fill="#C82642" />
-          <path d="M16 30L21 20L26 30H16Z" fill="#FAF5E8" />
-          <text x="37" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="18" letterSpacing="2">
-            ACANA
-          </text>
-        </svg>
-      );
+  const activeIndicator = active ? (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute -bottom-1.5 left-1 right-1 h-[2px] rounded-full bg-gradient-to-r from-transparent via-[#E5B84B] to-transparent shadow-[0_0_10px_rgba(229,184,75,0.85)]"
+    />
+  ) : null;
 
-    case 'Orijen':
-      return (
-        <svg width="138" height="44" viewBox="0 0 138 44" role="img" aria-label="Orijen" className="h-9 w-auto">
-          <polygon points="20,8 31,22 20,36 9,22" fill="#18181D" stroke="#D4AF37" strokeWidth="1.5" />
-          <polygon points="20,13 26,22 20,31 14,22" fill="#E5B84B" />
-          <text x="38" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="18" letterSpacing="1.8">
-            ORIJEN
-          </text>
-        </svg>
-      );
+  if (config && !imgFailed) {
+    const heightClass =
+      size === 'compact' ? config.compactHeightClass : config.tickerHeightClass;
 
-    case 'Sheba':
-      return (
-        <svg width="124" height="44" viewBox="0 0 124 44" role="img" aria-label="Sheba" className="h-9 w-auto">
-          <rect x="8" y="8" width="108" height="28" rx="4" fill="#141418" />
-          <rect x="10" y="10" width="104" height="24" rx="2.5" stroke="#D4AF37" strokeWidth="1.2" fill="none" />
-          <text x="62" y="27" textAnchor="middle" fill="#F4D57B" fontFamily="Georgia, serif" fontWeight="700" fontSize="17" letterSpacing="2.4">
-            SHEBA
-          </text>
-        </svg>
-      );
-
-    case 'Signature':
-      return (
-        <svg width="140" height="44" viewBox="0 0 140 44" role="img" aria-label="Signature" className="h-9 w-auto">
-          <rect x="6" y="10" width="128" height="24" rx="6" fill="#1C3D33" />
-          <text x="70" y="26" textAnchor="middle" fill="#6EE7B7" fontFamily="Georgia, serif" fontWeight="700" fontSize="15" letterSpacing="1">
-            SIGNATURE
-          </text>
-        </svg>
-      );
-
-    case 'TopTail':
-      return (
-        <svg width="130" height="44" viewBox="0 0 130 44" role="img" aria-label="TopTail" className="h-9 w-auto">
-          <circle cx="20" cy="22" r="11" fill="#3B82F6" />
-          <text x="38" y="27" fill="#60A5FA" fontFamily="system-ui, sans-serif" fontWeight="900" fontSize="16" letterSpacing="0.5">
-            TopTail
-          </text>
-        </svg>
-      );
-
-    case 'Purina':
-      return (
-        <svg width="146" height="44" viewBox="0 0 146 44" role="img" aria-label="Purina" className="h-9 w-auto">
-          <rect x="8" y="12" width="8" height="8" fill="#E11D48" />
-          <rect x="18" y="12" width="8" height="8" fill="#FAF5E8" />
-          <rect x="8" y="22" width="8" height="8" fill="#FAF5E8" />
-          <rect x="18" y="22" width="8" height="8" fill="#E11D48" />
-          <text x="34" y="27" fill="#FAF5E8" fontFamily="system-ui, sans-serif" fontWeight="900" fontSize="18" letterSpacing="1.6">
-            PURINA
-          </text>
-        </svg>
-      );
-
-    case 'Bark Butler':
-      return (
-        <svg width="166" height="44" viewBox="0 0 166 44" role="img" aria-label="Bark Butler" className="h-9 w-auto">
-          <circle cx="19" cy="22" r="10" fill="#E5B84B" />
-          <circle cx="16" cy="18" r="2" fill="#09090B" />
-          <circle cx="22" cy="18" r="2" fill="#09090B" />
-          <ellipse cx="19" cy="24" rx="4" ry="3" fill="#09090B" />
-          <text x="36" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="16" letterSpacing="0.8">
-            BARK BUTLER
-          </text>
-        </svg>
-      );
-
-    default:
-      return (
-        <svg width="166" height="44" viewBox="0 0 166 44" role="img" aria-label={brandName} className="h-9 w-auto">
-          <circle cx="19" cy="22" r="10" fill="#E5B84B" />
-          <circle cx="16" cy="18" r="2" fill="#09090B" />
-          <circle cx="22" cy="18" r="2" fill="#09090B" />
-          <ellipse cx="19" cy="24" rx="4" ry="3" fill="#09090B" />
-          <text x="36" y="27" fill="#FAF5E8" fontFamily="Georgia, serif" fontWeight="700" fontSize="15" letterSpacing="0.8">
-            {brandName.toUpperCase()}
-          </text>
-        </svg>
-      );
+    return (
+      <span
+        className={`relative inline-flex shrink-0 items-center justify-center transition-all duration-300 ${
+          size === 'compact' ? 'min-h-[34px] md:min-h-[40px] px-1' : 'min-h-[44px] md:min-h-[52px] px-1'
+        } ${
+          active
+            ? 'drop-shadow-[0_0_12px_rgba(229,184,75,0.45)]'
+            : 'opacity-90 hover:opacity-100'
+        }`}
+      >
+        {blendedSrc ? (
+          <img
+            src={blendedSrc}
+            alt={brandName}
+            decoding="async"
+            onError={() => setImgFailed(true)}
+            className={`pointer-events-none select-none w-auto max-w-none object-contain transition-opacity duration-300 opacity-100 ${heightClass} ${
+              config.extraClass ?? ''
+            }`}
+          />
+        ) : (
+          <span
+            aria-label={brandName}
+            className={`inline-block w-16 opacity-0 ${heightClass}`}
+          />
+        )}
+        {activeIndicator}
+      </span>
+    );
   }
+
+  return (
+    <span
+      role="img"
+      aria-label={brandName}
+      className={`relative inline-flex shrink-0 items-center justify-center px-2 transition-all duration-200 ${
+        size === 'compact' ? 'min-h-[34px] md:min-h-[40px]' : 'min-h-[44px] md:min-h-[52px]'
+      }`}
+    >
+      <span
+        className={`font-serif-display font-semibold tracking-wider uppercase whitespace-nowrap ${
+          size === 'compact' ? 'text-xs md:text-[13px]' : 'text-sm md:text-base'
+        } ${active ? 'text-[#F4D57B]' : 'text-[#E5D7B8] hover:text-[#F4D57B]'}`}
+      >
+        {brandName}
+      </span>
+      {activeIndicator}
+    </span>
+  );
 };

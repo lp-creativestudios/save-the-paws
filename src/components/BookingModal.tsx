@@ -1,20 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { CheckCircle2, Copy, Loader2, MessageCircle, X } from 'lucide-react';
 import { CLINIC_INFO, CLINIC_SERVICES, type ClinicService, type ServiceId } from '../data/clinicData';
 import {
+  buildBookingWhatsAppUrl,
   CLINIC_TIME_SLOTS,
   createBookingConfirmation,
   getTodayIsoDate,
   sanitizePhoneInput,
+  saveLocalAppointment,
   validateBookingForm,
   type BookingConfirmation,
   type BookingFormInput,
 } from '../utils/booking';
+import { createFirestoreAppointment } from '../utils/firebaseStoreSync';
+import type { CustomerSessionUser } from '../utils/customerAuth';
 
 interface BookingModalProps {
   isOpen: boolean;
   initialServiceId: ServiceId;
   services?: ClinicService[];
+  customerUser?: CustomerSessionUser | null;
+  onProfileDetailsUsed?: (name: string, phone: string) => void;
+  onRequireSignIn?: () => void;
   onClose: () => void;
   onBookingConfirmed?: (booking: BookingConfirmation) => void;
 }
@@ -23,6 +30,9 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   isOpen,
   initialServiceId,
   services = CLINIC_SERVICES,
+  customerUser = null,
+  onProfileDetailsUsed,
+  onRequireSignIn,
   onClose,
   onBookingConfirmed,
 }) => {
@@ -37,22 +47,38 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   });
   const [errors, setErrors] = useState<Partial<Record<keyof BookingFormInput, string>>>({});
   const [confirmation, setConfirmation] = useState<BookingConfirmation | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [syncState, setSyncState] = useState<'synced' | 'offline-fallback'>('synced');
+  const [copiedRef, setCopiedRef] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       const today = getTodayIsoDate();
       setForm({
         service: initialServiceId,
-        name: '',
-        phone: '',
-        email: '',
+        name: customerUser?.displayName || '',
+        phone: customerUser?.phone || '',
+        email: customerUser?.email || '',
         date: today,
         time: CLINIC_TIME_SLOTS[0],
       });
       setErrors({});
       setConfirmation(null);
+      setIsSubmitting(false);
+      setSyncState('synced');
+      setCopiedRef(false);
     }
-  }, [isOpen, initialServiceId]);
+  }, [isOpen, initialServiceId, customerUser?.uid]);
+
+  useEffect(() => {
+    if (!isOpen || !customerUser) return;
+    setForm((prev) => ({
+      ...prev,
+      name: prev.name || customerUser.displayName || '',
+      email: prev.email || customerUser.email || '',
+      phone: prev.phone || customerUser.phone || '',
+    }));
+  }, [isOpen, customerUser]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -65,17 +91,51 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    if (!customerUser) {
+      onRequireSignIn?.();
+      return;
+    }
     const validation = validateBookingForm(form, getTodayIsoDate(), activeServices);
     if (!validation.valid) {
       setErrors(validation.errors);
       return;
     }
 
-    const result = createBookingConfirmation(form, activeServices);
-    setConfirmation(result);
-    onBookingConfirmed?.(result);
+    setIsSubmitting(true);
+    const result: BookingConfirmation = {
+      ...createBookingConfirmation(form, activeServices),
+      userId: customerUser.uid,
+    };
+    saveLocalAppointment(result);
+    onProfileDetailsUsed?.(form.name, form.phone);
+
+    try {
+      await createFirestoreAppointment(result, customerUser.uid);
+      setSyncState('synced');
+    } catch {
+      // Saved locally and WhatsApp handoff remains available even if offline or quota-limited
+      setSyncState('offline-fallback');
+    } finally {
+      setIsSubmitting(false);
+      setConfirmation(result);
+      onBookingConfirmed?.(result);
+    }
+  };
+
+  const handleCopyRef = async () => {
+    if (!confirmation) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(confirmation.referenceCode);
+        setCopiedRef(true);
+        window.setTimeout(() => setCopiedRef(false), 2500);
+      }
+    } catch {
+      // Clipboard may be restricted in sandboxed iframes
+    }
   };
 
   return (
@@ -115,14 +175,32 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
         {confirmation ? (
           <div className="py-4">
-            <div className="flex items-center gap-3 rounded-xl border border-[#3C8D57]/50 bg-[#122619] p-4 text-[#A7E6BA]">
-              <CheckCircle2 className="h-6 w-6 shrink-0" />
-              <div>
-                <p className="text-sm font-semibold">
-                  Booking Confirmed ({confirmation.referenceCode})
-                </p>
-                <p className="text-xs opacity-90">
-                  We look forward to welcoming you and your pet at our Santoshpur clinic.
+            <div
+              className={`flex items-start gap-3 rounded-xl border p-4 ${
+                syncState === 'synced'
+                  ? 'border-[#3C8D57]/50 bg-[#122619] text-[#A7E6BA]'
+                  : 'border-amber-500/45 bg-amber-950/35 text-amber-200'
+              }`}
+            >
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold">
+                    Ref: {confirmation.referenceCode}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyRef()}
+                    className="inline-flex items-center gap-1 rounded-md border border-current/30 bg-black/20 px-2 py-0.5 text-[11px] font-semibold hover:bg-black/35 cursor-pointer"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>{copiedRef ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className="mt-0.5 text-xs opacity-90">
+                  {syncState === 'synced'
+                    ? 'Sent directly to our Santoshpur clinic desk. Our team will confirm your slot shortly.'
+                    : 'Saved on this device. Tap Send on WhatsApp below so our clinic desk receives it right away.'}
                 </p>
               </div>
             </div>
@@ -156,20 +234,41 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               </div>
             </dl>
 
-            <p className="mt-3 text-center text-[11px] text-[#A9A295]">
-              Need to reschedule? Call +91 {CLINIC_INFO.phoneDisplay}
-            </p>
+            <div className="mt-4 space-y-2.5">
+              <a
+                href={buildBookingWhatsAppUrl(confirmation)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1F9D55] px-6 py-3 text-sm font-semibold text-white shadow-[0_6px_20px_rgba(31,157,85,0.3)] transition-all hover:bg-[#198747]"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                <span>Send on WhatsApp</span>
+              </a>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-4 w-full rounded-full bg-gradient-to-r from-[#E5B84B] to-[#C6982D] px-6 py-2.5 text-sm font-semibold text-[#09090B] transition-all hover:brightness-110 cursor-pointer"
-            >
-              Done
-            </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full rounded-full border border-[#D4AF37]/45 bg-[#18181E] px-6 py-2.5 text-sm font-semibold text-[#FAF5E8] transition-all hover:bg-[#D4AF37]/15 cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+
+            <p className="mt-3 text-center text-[11px] text-[#A9A295]">
+              WhatsApp desk: {CLINIC_INFO.bookingOrdersWhatsappDisplay} · Clinic: +91{' '}
+              {CLINIC_INFO.phoneDisplay}
+            </p>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3">
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-4 space-y-3">
+            {customerUser && (
+              <div className="rounded-xl border border-[#D4AF37]/25 bg-[#18181E] px-3 py-2 text-[11px] text-[#CFC9BD]">
+                Signed in as{' '}
+                <span className="font-semibold text-[#F4D57B]">{customerUser.email}</span> · Track
+                live status in <strong>My Bookings</strong>.
+              </div>
+            )}
+
             {/* Service Dropdown (preselected from card) */}
             <div>
               <label
@@ -335,9 +434,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <div className="pt-2">
               <button
                 type="submit"
-                className="w-full rounded-full bg-gradient-to-r from-[#E5B84B] via-[#D4AF37] to-[#C29327] px-6 py-3 text-sm font-semibold text-[#09090B] shadow-[0_6px_20px_rgba(212,175,55,0.25)] transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5B84B] cursor-pointer"
+                disabled={isSubmitting}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#E5B84B] via-[#D4AF37] to-[#C29327] px-6 py-3 text-sm font-semibold text-[#09090B] shadow-[0_6px_20px_rgba(212,175,55,0.25)] transition-all hover:brightness-110 disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5B84B] cursor-pointer"
               >
-                Confirm Appointment
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Sending to Clinic…</span>
+                  </>
+                ) : (
+                  'Confirm Appointment'
+                )}
               </button>
             </div>
           </form>

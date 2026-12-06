@@ -47,6 +47,8 @@ export interface AdminProductFormState {
   unit: string;
   description: string;
   image: string;
+  frontImage: string;
+  backImage: string;
   images: string[];
   variants: ProductVariant[];
   featured: boolean;
@@ -55,6 +57,7 @@ export interface AdminProductFormState {
   reviewsCount: number;
   seoMetaTitle: string;
   seoMetaDescription: string;
+  use3dMockup: boolean;
 }
 
 export function createDefaultNewProductForm(nowMs = Date.now()): AdminProductFormState {
@@ -69,6 +72,8 @@ export function createDefaultNewProductForm(nowMs = Date.now()): AdminProductFor
     unit: '50 gms',
     description: '',
     image: '',
+    frontImage: '',
+    backImage: '',
     images: [],
     variants: [
       {
@@ -88,6 +93,7 @@ export function createDefaultNewProductForm(nowMs = Date.now()): AdminProductFor
     reviewsCount: 150,
     seoMetaTitle: '',
     seoMetaDescription: '',
+    use3dMockup: true,
   };
 }
 

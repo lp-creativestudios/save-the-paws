@@ -1,30 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeft,
-  Clock,
-  Download,
+  Calendar,
   Edit,
   History,
-  KeyRound,
+  Image as ImageIcon,
   LayoutGrid,
   List,
   Lock,
   Plus,
   RefreshCw,
+  Rotate3d,
   RotateCcw,
   Save,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Tag,
   Ticket,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import type { ClinicService } from '../data/clinicData';
 import type { CouponCode } from '../data/promotions';
 import {
   BRANDS,
+  STORE_PRODUCTS,
   SUB_CATEGORIES,
   type LifeStage,
   type PetCategory,
@@ -32,9 +36,11 @@ import {
   type StoreProduct,
   type SubCategory,
 } from '../data/storeData';
+import { isQuotaExceededError } from '../firebase';
+import { auth, googleProvider } from '../firebaseAuth';
 import { formatInr } from '../utils/cart';
+import { BrandLogo } from './BrandLogo';
 import {
-  getCountdownParts,
   getOfferPhase,
   toDatetimeLocalString,
   validateOfferDates,
@@ -42,7 +48,20 @@ import {
 } from '../utils/offers';
 import { isSafeImageUrl } from '../utils/storage';
 import { optimizeUploadedImageDataUrl } from '../utils/productStorage';
+import {
+  isProduct3dMockupEnabled,
+  MOCKUP_SHAPE_LABELS,
+  resolveProductFrontBackImages,
+} from '../utils/product3d';
+import type { DetectedMockupInfo } from '../utils/product3dMockupEngine';
 import { Product3DMockup } from './Product3DMockup';
+import { AdminAccessTab } from './AdminAccessTab';
+import { AdminActivityLogsTab } from './AdminActivityLogsTab';
+import { AdminBookingsTab } from './AdminBookingsTab';
+import { AdminOffersTab } from './AdminOffersTab';
+import { AdminOrdersTab } from './AdminOrdersTab';
+import type { AppointmentStatus, ClinicAppointmentRecord } from '../utils/booking';
+import type { PickupOrder, PickupOrderStatus } from '../utils/orders';
 import {
   countActiveAdminProductFilters,
   createDefaultNewProductForm,
@@ -60,21 +79,41 @@ import {
   buildProductChangeSummary,
   buildServiceChangeSummary,
   createAdminLogEntry,
-  exportAdminLogsToCsv,
-  filterAdminLogs,
-  formatAdminLogTimestamp,
   mergeAdminLogs,
   sanitizeStoredAdminLogs,
   type AdminActivityLog,
   type AdminLogCategory,
   type AdminLogSeverity,
 } from '../utils/adminLogs';
+import type { AdminMemberRecord } from '../utils/firebaseModels';
+import {
+  checkUserAdminAccess,
+  clearFirestoreAdminLogs,
+  createFirestoreAdminLog,
+  deleteFirestoreAppointment,
+  deleteFirestorePickupOrder,
+  ensureBootstrapAdminDoc,
+  removeAdminMember,
+  removeFirestoreCoupon,
+  removeFirestoreOffer,
+  removeFirestoreProduct,
+  subscribeAdminMembers,
+  subscribeFirestoreAdminLogs,
+  subscribeFirestoreAppointments,
+  subscribeFirestorePickupOrders,
+  updateFirestoreAppointmentStatus,
+  updateFirestorePickupOrderStatus,
+  upsertAdminMember,
+  upsertFirestoreCoupon,
+  upsertFirestoreOffer,
+  upsertFirestoreProduct,
+  upsertFirestoreService,
+} from '../utils/firebaseStoreSync';
 
 const ADMIN_LOGS_STORAGE_KEY = 'save_the_paws_admin_logs_v1';
+const DEFAULT_PRODUCT_ID_SET = new Set(STORE_PRODUCTS.map((p) => p.id));
 
 interface AdminPageProps {
-  adminToken: string | null;
-  onAdminTokenChange: (token: string | null) => void;
   products: StoreProduct[];
   onUpdateProducts: (products: StoreProduct[]) => void;
   services: ClinicService[];
@@ -126,8 +165,6 @@ function readSafeImageFile(
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({
-  adminToken,
-  onAdminTokenChange,
   products,
   onUpdateProducts,
   services,
@@ -138,19 +175,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onUpdateCoupons,
   onBackHome,
 }) => {
-  const [authStatus, setAuthStatus] = useState<'loading' | 'setup' | 'login' | 'authenticated'>(
-    adminToken ? 'loading' : 'loading'
-  );
-  const [adminUsername, setAdminUsername] = useState('admin');
-  const [usernameInput, setUsernameInput] = useState('admin');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [authStatus, setAuthStatus] = useState<
+    'loading' | 'signed-out' | 'unauthorized' | 'authenticated'
+  >('loading');
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminMembers, setAdminMembers] = useState<AdminMemberRecord[]>([]);
+  const [appointments, setAppointments] = useState<ClinicAppointmentRecord[]>([]);
+  const [pickupOrders, setPickupOrders] = useState<PickupOrder[]>([]);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [cloudSyncError, setCloudSyncError] = useState('');
 
   const [activeTab, setActiveTab] = useState<
-    'products' | 'offers' | 'coupons' | 'services' | 'logs'
-  >('products');
+    'bookings' | 'orders' | 'products' | 'offers' | 'coupons' | 'services' | 'access' | 'logs'
+  >('bookings');
   const [productFilters, setProductFilters] = useState<AdminProductFilterState>(
     DEFAULT_ADMIN_PRODUCT_FILTERS
   );
@@ -158,7 +197,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [adminNowMs, setAdminNowMs] = useState(() => Date.now());
   const [pendingDeleteKey, setPendingDeleteKey] = useState<string | null>(null);
 
-  // Admin Activity Logs State (persisted locally + synced with protected /api/admin/logs)
+  // Admin Activity Logs State (persisted locally + synced live with Firestore /adminLogs)
   const [activityLogs, setActivityLogs] = useState<AdminActivityLog[]>(() => {
     try {
       const saved = window.localStorage.getItem(ADMIN_LOGS_STORAGE_KEY);
@@ -167,10 +206,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return [];
     }
   });
-  const [logSearchQuery, setLogSearchQuery] = useState('');
-  const [logCategoryFilter, setLogCategoryFilter] = useState<AdminLogCategory | 'all'>('all');
-  const [logSeverityFilter, setLogSeverityFilter] = useState<AdminLogSeverity | 'all'>('all');
-  const [logsRefreshing, setLogsRefreshing] = useState(false);
 
   const persistLocalLogs = useCallback((nextLogs: AdminActivityLog[]) => {
     try {
@@ -180,28 +215,25 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   }, []);
 
-  const syncLogsFromServer = useCallback(
-    async (token: string) => {
-      setLogsRefreshing(true);
-      try {
-        const res = await fetch('/api/admin/logs', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as { logs?: unknown };
-        const serverLogs = sanitizeStoredAdminLogs(data.logs);
-        setActivityLogs((prev) => {
-          const merged = mergeAdminLogs(serverLogs, prev);
-          persistLocalLogs(merged);
-          return merged;
-        });
-      } catch {
-        // Keep local logs when offline
-      } finally {
-        setLogsRefreshing(false);
-      }
+  const reportCloudError = useCallback((error: unknown, contextLabel: string) => {
+    if (isQuotaExceededError(error)) {
+      setCloudSyncError(
+        'Firebase free daily quota was reached. Quota resets automatically tomorrow—your edits remain cached locally in the meantime.'
+      );
+      return;
+    }
+    setCloudSyncError(`Could not sync ${contextLabel} to Firebase right now. Please try again.`);
+  }, []);
+
+  const runCloudSync = useCallback(
+    (task: () => Promise<void>, contextLabel: string) => {
+      if (!firebaseUser) return;
+      setCloudSyncError('');
+      void task().catch((error) => {
+        reportCloudError(error, contextLabel);
+      });
     },
-    [persistLocalLogs]
+    [firebaseUser, reportCloudError]
   );
 
   const recordActivity = useCallback(
@@ -214,10 +246,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         details: string;
       },
       actorOverride?: string,
-      tokenOverride?: string | null
+      uidOverride?: string
     ) => {
+      const actor = actorOverride || adminEmail || firebaseUser?.email || 'admin';
       const entry = createAdminLogEntry({
-        actor: actorOverride || adminUsername || 'admin',
+        actor,
         category: input.category,
         action: input.action,
         severity: input.severity ?? 'info',
@@ -230,90 +263,95 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         return next;
       });
 
-      const activeToken = tokenOverride !== undefined ? tokenOverride : adminToken;
-      if (activeToken) {
-        void fetch('/api/admin/logs', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${activeToken}`,
-          },
-          body: JSON.stringify({
-            id: entry.id,
-            category: entry.category,
-            action: entry.action,
-            severity: entry.severity,
-            target: entry.target,
-            details: entry.details,
-          }),
-        }).catch(() => {
+      const activeUid = uidOverride || firebaseUser?.uid;
+      if (activeUid) {
+        void createFirestoreAdminLog(entry, activeUid).catch(() => {
           // Local log entry already persisted
         });
       }
     },
-    [adminUsername, adminToken, persistLocalLogs]
+    [adminEmail, firebaseUser, persistLocalLogs]
   );
 
-  // Check server admin auth status & verify active in-memory Bearer token
+  // Observe Firebase Google Auth session & verify admin registry access
   useEffect(() => {
     let cancelled = false;
-
-    const checkAuth = async () => {
-      try {
-        if (adminToken) {
-          const verifyRes = await fetch('/api/admin/verify', {
-            headers: { Authorization: `Bearer ${adminToken}` },
-          });
-          if (!cancelled && verifyRes.ok) {
-            const verifyData = (await verifyRes.json()) as {
-              authenticated?: boolean;
-              username?: string;
-            };
-            if (verifyData.authenticated) {
-              setAdminUsername(verifyData.username || 'admin');
-              setAuthStatus('authenticated');
-              return;
-            }
-          }
-          if (!cancelled) {
-            onAdminTokenChange(null);
-          }
-        }
-
-        const statusRes = await fetch('/api/admin/status');
-        if (!cancelled && statusRes.ok) {
-          const statusData = (await statusRes.json()) as { configured?: boolean };
-          setAuthStatus(statusData.configured ? 'login' : 'setup');
-          if (statusData.configured) {
-            setUsernameInput('');
-          } else {
-            setUsernameInput('admin');
-          }
-          return;
-        }
-        if (!cancelled) {
-          setAuthStatus('login');
-          setLoginError('Unable to reach the admin authentication server.');
-        }
-      } catch {
-        if (!cancelled) {
-          setAuthStatus('login');
-          setLoginError('Unable to reach the admin authentication server.');
-        }
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (cancelled) return;
+      if (!user) {
+        setFirebaseUser(null);
+        setAdminEmail('');
+        setAdminMembers([]);
+        setAppointments([]);
+        setPickupOrders([]);
+        setAuthStatus('signed-out');
+        return;
       }
-    };
 
-    void checkAuth();
+      setAuthStatus('loading');
+      setFirebaseUser(user);
+      setAdminEmail(user.email || '');
+
+      void checkUserAdminAccess(user)
+        .then((access) => {
+          if (cancelled) return;
+          if (access.isAdmin) {
+            setAdminEmail(access.email);
+            setLoginError('');
+            setAuthStatus('authenticated');
+          } else {
+            setAuthStatus('unauthorized');
+          }
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          setLoginError(
+            isQuotaExceededError(error)
+              ? 'Firebase daily free quota exceeded. Please try again tomorrow.'
+              : 'Unable to verify admin authorization right now. Please try signing in again.'
+          );
+          setAuthStatus('signed-out');
+        });
+    });
+
     return () => {
       cancelled = true;
+      unsubscribe();
     };
-  }, [adminToken, onAdminTokenChange]);
+  }, []);
 
+  // Subscribe to authorized admin list, audit logs, bookings, and pickup orders once verified as admin
   useEffect(() => {
-    if (authStatus === 'authenticated' && adminToken) {
-      void syncLogsFromServer(adminToken);
-    }
-  }, [authStatus, adminToken, syncLogsFromServer]);
+    if (authStatus !== 'authenticated' || !firebaseUser) return;
+    const unsubMembers = subscribeAdminMembers(
+      (members) => setAdminMembers(members),
+      (err) => reportCloudError(err, 'admin access list')
+    );
+    const unsubLogs = subscribeFirestoreAdminLogs(
+      (remoteLogs) => {
+        setActivityLogs((prev) => {
+          const merged = mergeAdminLogs(remoteLogs, prev);
+          persistLocalLogs(merged);
+          return merged;
+        });
+      },
+      (err) => reportCloudError(err, 'activity logs')
+    );
+    const unsubAppointments = subscribeFirestoreAppointments(
+      (items) => setAppointments(items),
+      (err) => reportCloudError(err, 'clinic appointments')
+    );
+    const unsubOrders = subscribeFirestorePickupOrders(
+      (items) => setPickupOrders(items),
+      (err) => reportCloudError(err, 'store pickup orders')
+    );
+    return () => {
+      unsubMembers();
+      unsubLogs();
+      unsubAppointments();
+      unsubOrders();
+    };
+  }, [authStatus, firebaseUser, persistLocalLogs, reportCloudError]);
 
   useEffect(() => {
     if (activeTab !== 'offers') return;
@@ -326,6 +364,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<StoreProduct | null>(null);
   const [productImageError, setProductImageError] = useState('');
+  const [detectedMockupInfo, setDetectedMockupInfo] = useState<DetectedMockupInfo | null>(null);
   const [prodForm, setProdForm] = useState<AdminProductFormState>(() =>
     createDefaultNewProductForm()
   );
@@ -381,114 +420,239 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [productModalOpen, serviceModalOpen, offerModalOpen]);
 
-  const handleSetupAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
-    const username = usernameInput.trim();
-    if (username.length < 3) {
-      setLoginError('Username must be at least 3 characters.');
-      return;
-    }
-    if (passwordInput.length < 8) {
-      setLoginError('Password must be at least 8 characters long.');
-      return;
-    }
-    if (passwordInput !== confirmPasswordInput) {
-      setLoginError('Passwords do not match.');
-      return;
-    }
-
-    setAuthSubmitting(true);
-    try {
-      const res = await fetch('/api/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password: passwordInput }),
-      });
-      const data = (await res.json()) as { token?: string; username?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setLoginError(data.error || 'Could not initialize admin credentials.');
-        if (res.status === 409) {
-          setAuthStatus('login');
-        }
-        return;
-      }
-      onAdminTokenChange(data.token);
-      setAdminUsername(data.username || username);
-      setPasswordInput('');
-      setConfirmPasswordInput('');
-      setAuthStatus('authenticated');
-    } catch {
-      setLoginError('Network error while setting up admin credentials.');
-    } finally {
-      setAuthSubmitting(false);
-    }
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setLoginError('');
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: usernameInput.trim(),
-          password: passwordInput,
-        }),
-      });
-      const data = (await res.json()) as { token?: string; username?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setLoginError(data.error || 'Invalid username or password. Access restricted.');
-        return;
+      const result = await signInWithPopup(auth, googleProvider);
+      const access = await checkUserAdminAccess(result.user);
+      if (access.isAdmin) {
+        setAdminEmail(access.email);
+        setAuthStatus('authenticated');
+        recordActivity(
+          {
+            category: 'auth',
+            action: 'LOGIN',
+            severity: 'success',
+            target: 'Admin Portal',
+            details: `Signed in via Google as ${access.email}.`,
+          },
+          access.email,
+          result.user.uid
+        );
+      } else {
+        setAdminEmail(result.user.email || '');
+        setAuthStatus('unauthorized');
       }
-      onAdminTokenChange(data.token);
-      setAdminUsername(data.username || usernameInput.trim());
-      setPasswordInput('');
-      setAuthStatus('authenticated');
-    } catch {
-      setLoginError('Network error while signing in. Please try again.');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setLoginError('Google sign-in popup was closed before completing.');
+      } else if (msg.includes('popup-blocked')) {
+        setLoginError('Your browser blocked the sign-in popup. Please allow popups for this site.');
+      } else if (msg.includes('unauthorized-domain')) {
+        setLoginError(
+          'This domain is not yet authorized in Firebase Authentication. Add your Cloudflare Pages domain under Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else {
+        setLoginError('Unable to sign in with Google. Please try again.');
+      }
     } finally {
       setAuthSubmitting(false);
     }
   };
 
   const handleLogout = async () => {
-    const actorBeforeLogout = adminUsername || 'admin';
-    if (adminToken) {
-      try {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${adminToken}` },
-        });
-      } catch {
-        // Best-effort revocation
-      }
+    const actorBeforeLogout = adminEmail || firebaseUser?.email || 'admin';
+    const uidBeforeLogout = firebaseUser?.uid;
+    if (authStatus === 'authenticated') {
+      recordActivity(
+        {
+          category: 'auth',
+          action: 'LOGOUT',
+          severity: 'info',
+          target: 'Admin Portal',
+          details: 'Signed out from the Admin Dashboard.',
+        },
+        actorBeforeLogout,
+        uidBeforeLogout
+      );
     }
-    const localLogout = createAdminLogEntry({
-      actor: actorBeforeLogout,
+    try {
+      await signOut(auth);
+    } catch {
+      // Best-effort sign out
+    }
+    setFirebaseUser(null);
+    setAdminEmail('');
+    setAppointments([]);
+    setPickupOrders([]);
+    setAuthStatus('signed-out');
+  };
+
+  // --- Clinic Bookings & Store Pickup Orders Handlers ---
+  const handleUpdateAppointmentStatus = async (
+    appointment: ClinicAppointmentRecord,
+    status: AppointmentStatus,
+    staffNotes?: string
+  ) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    setCloudSyncError('');
+    try {
+      await updateFirestoreAppointmentStatus({
+        appointmentId: appointment.id,
+        status,
+        staffNotes,
+        uid: firebaseUser.uid,
+      });
+      recordActivity({
+        category: 'booking',
+        action: `BOOKING_${status.toUpperCase()}`,
+        severity: status === 'Cancelled' ? 'warning' : 'success',
+        target: `${appointment.referenceCode} • ${appointment.name}`,
+        details: `Marked ${appointment.serviceName} (${appointment.date} ${appointment.time}) as ${status}${
+          staffNotes ? ` · Note: ${staffNotes}` : ''
+        }.`,
+      });
+    } catch (error) {
+      reportCloudError(error, 'clinic appointment status');
+      throw error;
+    }
+  };
+
+  const handleDeleteAppointment = async (appointment: ClinicAppointmentRecord) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    setCloudSyncError('');
+    try {
+      await deleteFirestoreAppointment(appointment.id);
+      recordActivity({
+        category: 'booking',
+        action: 'BOOKING_DELETED',
+        severity: 'danger',
+        target: `${appointment.referenceCode} • ${appointment.name}`,
+        details: `Removed clinic appointment for ${appointment.serviceName} (${appointment.date} ${appointment.time}).`,
+      });
+    } catch (error) {
+      reportCloudError(error, 'clinic appointment deletion');
+      throw error;
+    }
+  };
+
+  const handleUpdateOrderStatus = async (
+    order: PickupOrder,
+    status: PickupOrderStatus,
+    staffNotes?: string
+  ) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    setCloudSyncError('');
+    try {
+      await updateFirestorePickupOrderStatus({
+        orderId: order.orderId,
+        status,
+        staffNotes,
+        uid: firebaseUser.uid,
+      });
+      recordActivity({
+        category: 'order',
+        action: `ORDER_${status.toUpperCase().replace(/\s+/g, '_')}`,
+        severity: status === 'Cancelled' ? 'warning' : 'success',
+        target: `${order.orderId} • ${order.customerName}`,
+        details: `Marked pickup order (${order.totals.itemCount} items, ${formatInr(
+          order.totals.total
+        )}) as ${status}${staffNotes ? ` · Note: ${staffNotes}` : ''}.`,
+      });
+    } catch (error) {
+      reportCloudError(error, 'pickup order status');
+      throw error;
+    }
+  };
+
+  const handleDeleteOrder = async (order: PickupOrder) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    setCloudSyncError('');
+    try {
+      await deleteFirestorePickupOrder(order.orderId);
+      recordActivity({
+        category: 'order',
+        action: 'ORDER_DELETED',
+        severity: 'danger',
+        target: `${order.orderId} • ${order.customerName}`,
+        details: `Removed pickup order (${order.totals.itemCount} items, ${formatInr(
+          order.totals.total
+        )}).`,
+      });
+    } catch (error) {
+      reportCloudError(error, 'pickup order deletion');
+      throw error;
+    }
+  };
+
+  // --- Multi-Admin Handover Handlers ---
+  const handleAddAdminMember = async (input: {
+    email: string;
+    label: string;
+    role: 'owner' | 'admin';
+  }) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    await ensureBootstrapAdminDoc(firebaseUser.uid);
+    await upsertAdminMember({
+      email: input.email,
+      label: input.label,
+      role: input.role,
+      active: true,
+      uid: firebaseUser.uid,
+    });
+    recordActivity({
       category: 'auth',
-      action: 'LOGOUT',
-      severity: 'info',
-      target: 'Admin Portal',
-      details: `Signed out from the Admin Dashboard.`,
+      action: 'ADMIN_GRANTED',
+      severity: 'success',
+      target: input.email,
+      details: `Granted ${input.role} admin access to ${input.email} (${input.label}).`,
     });
-    setActivityLogs((prev) => {
-      const next = appendAdminLog(prev, localLogout);
-      persistLocalLogs(next);
-      return next;
+  };
+
+  const handleToggleAdminMemberActive = async (member: AdminMemberRecord) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    await ensureBootstrapAdminDoc(firebaseUser.uid);
+    const nextActive = !member.active;
+    await upsertAdminMember({
+      email: member.email,
+      label: member.label,
+      role: member.role,
+      active: nextActive,
+      uid: firebaseUser.uid,
+      existingRecord: member.addedBy === 'bootstrap' ? null : member,
     });
-    onAdminTokenChange(null);
-    setPasswordInput('');
-    setConfirmPasswordInput('');
-    setAuthStatus('login');
+    recordActivity({
+      category: 'auth',
+      action: nextActive ? 'ADMIN_ACTIVATED' : 'ADMIN_REVOKED',
+      severity: nextActive ? 'success' : 'warning',
+      target: member.email,
+      details: `${nextActive ? 'Re-activated' : 'Revoked'} admin access for ${member.email}.`,
+    });
+    if (!nextActive && member.email.trim().toLowerCase() === adminEmail.trim().toLowerCase()) {
+      await handleLogout();
+    }
+  };
+
+  const handleRemoveAdminMember = async (member: AdminMemberRecord) => {
+    if (!firebaseUser) throw new Error('Please sign in again.');
+    await ensureBootstrapAdminDoc(firebaseUser.uid);
+    await removeAdminMember(member, firebaseUser.uid);
+    recordActivity({
+      category: 'auth',
+      action: 'ADMIN_REMOVED',
+      severity: 'danger',
+      target: member.email,
+      details: `Removed admin account ${member.email} from Admin Portal access.`,
+    });
   };
 
   // --- Product Management Handlers ---
   const handleOpenAddProduct = () => {
     setEditingProduct(null);
     setProductImageError('');
+    setDetectedMockupInfo(null);
     setProdForm(createDefaultNewProductForm());
     setProductModalOpen(true);
   };
@@ -496,12 +660,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const handleOpenEditProduct = (product: StoreProduct) => {
     setEditingProduct(product);
     setProductImageError('');
-    const baseImages =
-      product.images && product.images.length > 0 ? [...product.images] : [product.image];
-    const variantImgs = (product.variants || [])
-      .map((v) => v.image)
-      .filter((img): img is string => Boolean(img));
-    const mergedImages = Array.from(new Set([...baseImages, ...variantImgs])).slice(0, 10);
+    setDetectedMockupInfo(null);
+    const { frontImage, backImage } = resolveProductFrontBackImages(
+      product.image,
+      product.images
+    );
+    const pairImages = [frontImage, backImage].filter((img): img is string => Boolean(img));
 
     const existingVariants: ProductVariant[] =
       product.variants && product.variants.length > 0
@@ -530,8 +694,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       originalPrice: existingVariants[0].originalPrice,
       unit: existingVariants[0].unit,
       description: product.description,
-      image: product.image,
-      images: mergedImages,
+      image: frontImage,
+      frontImage,
+      backImage: backImage || '',
+      images: pairImages,
       variants: existingVariants,
       featured: product.featured,
       badge: product.badge || '',
@@ -539,36 +705,52 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       reviewsCount: product.reviewsCount,
       seoMetaTitle: product.seoMetaTitle || '',
       seoMetaDescription: product.seoMetaDescription || '',
+      use3dMockup: isProduct3dMockupEnabled(product),
     });
     setProductModalOpen(true);
   };
 
-  const handleImageFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const handleProductFaceUpload = (
+    face: 'front' | 'back',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     setProductImageError('');
-    const currentImages = prodForm.images || [];
-    const remainingSlots = 10 - currentImages.length;
-    if (remainingSlots <= 0) return;
-
-    const filesToProcess = Array.from(files).slice(0, remainingSlots);
-    filesToProcess.forEach((file) => {
-      readSafeImageFile(
-        file,
-        (result) => {
-          setProdForm((prev) => {
-            const updatedImages = [...(prev.images || []), result].slice(0, 10);
-            return {
-              ...prev,
-              images: updatedImages,
-              image: updatedImages[0] || prev.image,
-            };
-          });
-        },
-        (err) => setProductImageError(err)
-      );
-    });
+    readSafeImageFile(
+      file,
+      (result) => {
+        setProdForm((prev) => {
+          const nextFront = face === 'front' ? result : prev.frontImage;
+          const nextBack = face === 'back' ? result : prev.backImage;
+          const nextImages = [nextFront, nextBack].filter((img): img is string => Boolean(img));
+          return {
+            ...prev,
+            frontImage: nextFront,
+            backImage: nextBack,
+            image: nextFront || nextImages[0] || '',
+            images: nextImages,
+          };
+        });
+      },
+      (err) => setProductImageError(err)
+    );
     e.target.value = '';
+  };
+
+  const handleClearProductFace = (face: 'front' | 'back') => {
+    setProdForm((prev) => {
+      const nextFront = face === 'front' ? '' : prev.frontImage;
+      const nextBack = face === 'back' ? '' : prev.backImage;
+      const nextImages = [nextFront, nextBack].filter((img): img is string => Boolean(img));
+      return {
+        ...prev,
+        frontImage: nextFront,
+        backImage: nextBack,
+        image: nextFront,
+        images: nextImages,
+      };
+    });
   };
 
   const handleAddVariantRow = () => {
@@ -606,28 +788,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
   };
 
-  const handleRemoveProductImage = (index: number) => {
-    setProdForm((prev) => {
-      const updatedImages = (prev.images || []).filter((_, idx) => idx !== index);
-      const defaultCategoryFallback =
-        prev.petCategory === 'cat'
-          ? '/assets/products/cat-whiskas-ocean-fish.png'
-          : '/assets/products/dog-drools-focus-puppy.png';
-      const nextFallback = updatedImages[0] || defaultCategoryFallback;
-      return {
-        ...prev,
-        images: updatedImages,
-        image: nextFallback,
-      };
-    });
-  };
-
   const handleSaveProduct = (e: React.FormEvent) => {
     e.preventDefault();
     const defaultCategoryFallback =
       prodForm.petCategory === 'cat'
-        ? '/assets/products/cat-whiskas-ocean-fish.png'
-        : '/assets/products/dog-drools-focus-puppy.png';
+        ? '/assets/products/cat-whiskas-ocean-fish.webp'
+        : '/assets/products/dog-drools-focus-puppy.webp';
 
     const cleanedVariants: ProductVariant[] = (prodForm.variants || [])
       .map((v, idx) => ({
@@ -651,9 +817,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             },
           ];
 
-    const finalImages = Array.from(new Set(prodForm.images || [])).slice(0, 10);
-    const primaryImage = finalImages[0] || prodForm.image || defaultCategoryFallback;
-    const normalizedImages = finalImages.length > 0 ? finalImages : [primaryImage];
+    const primaryImage = prodForm.frontImage || prodForm.image || defaultCategoryFallback;
+    const normalizedImages =
+      prodForm.backImage && prodForm.backImage !== primaryImage
+        ? [primaryImage, prodForm.backImage]
+        : [primaryImage];
 
     const leadVariant = activeVariants[0];
 
@@ -678,9 +846,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         variants: activeVariants,
         seoMetaTitle: (prodForm.seoMetaTitle ?? '').trim() || undefined,
         seoMetaDescription: (prodForm.seoMetaDescription ?? '').trim() || undefined,
+        use3dMockup: prodForm.use3dMockup,
       };
       const updated = products.map((p) => (p.id === editingProduct.id ? updatedProduct : p));
       onUpdateProducts(updated);
+      runCloudSync(
+        () => upsertFirestoreProduct(updatedProduct, firebaseUser!.uid),
+        `product "${updatedProduct.name}"`
+      );
       recordActivity({
         category: 'product',
         action: 'UPDATED',
@@ -709,8 +882,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         variants: activeVariants,
         seoMetaTitle: (prodForm.seoMetaTitle ?? '').trim() || undefined,
         seoMetaDescription: (prodForm.seoMetaDescription ?? '').trim() || undefined,
+        use3dMockup: prodForm.use3dMockup,
       };
       onUpdateProducts([newProd, ...products]);
+      runCloudSync(
+        () => upsertFirestoreProduct(newProd, firebaseUser!.uid),
+        `product "${newProd.name}"`
+      );
       recordActivity({
         category: 'product',
         action: 'CREATED',
@@ -727,6 +905,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     onUpdateProducts(products.filter((p) => p.id !== id));
     setPendingDeleteKey(null);
     if (target) {
+      runCloudSync(
+        () =>
+          removeFirestoreProduct(
+            target,
+            DEFAULT_PRODUCT_ID_SET.has(target.id),
+            firebaseUser!.uid
+          ),
+        `removal of "${target.name}"`
+      );
       recordActivity({
         category: 'product',
         action: 'DELETED',
@@ -739,15 +926,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleToggleSoldOut = (product: StoreProduct) => {
     const isSoldOut = product.badge === 'Sold Out';
-    const updated = products.map((p) =>
-      p.id === product.id
-        ? {
-            ...p,
-            badge: isSoldOut ? '' : 'Sold Out',
-          }
-        : p
-    );
+    const nextProduct: StoreProduct = {
+      ...product,
+      badge: isSoldOut ? '' : 'Sold Out',
+    };
+    const updated = products.map((p) => (p.id === product.id ? nextProduct : p));
     onUpdateProducts(updated);
+    runCloudSync(
+      () => upsertFirestoreProduct(nextProduct, firebaseUser!.uid),
+      `stock status for "${product.name}"`
+    );
     recordActivity({
       category: 'product',
       action: 'STOCK_TOGGLED',
@@ -804,6 +992,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       };
       const updated = services.map((s) => (s.id === editingService.id ? updatedService : s));
       onUpdateServices(updated);
+      runCloudSync(
+        () => upsertFirestoreService(updatedService, firebaseUser!.uid),
+        `service "${updatedService.name}"`
+      );
       recordActivity({
         category: 'service',
         action: 'UPDATED',
@@ -904,6 +1096,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         isActive: offerForm.isActive,
       };
       onUpdateOffers(offers.map((o) => (o.id === editingOffer.id ? updatedOffer : o)));
+      runCloudSync(
+        () => upsertFirestoreOffer(updatedOffer, firebaseUser!.uid),
+        `offer "${updatedOffer.name}"`
+      );
       recordActivity({
         category: 'offer',
         action: 'UPDATED',
@@ -924,6 +1120,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         isActive: offerForm.isActive,
       };
       onUpdateOffers([created, ...offers]);
+      runCloudSync(
+        () => upsertFirestoreOffer(created, firebaseUser!.uid),
+        `offer "${created.name}"`
+      );
       recordActivity({
         category: 'offer',
         action: 'CREATED',
@@ -939,6 +1139,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const target = offers.find((o) => o.id === offerId);
     onUpdateOffers(offers.filter((o) => o.id !== offerId));
     setPendingDeleteKey(null);
+    runCloudSync(() => removeFirestoreOffer(offerId), 'offer deletion');
     if (target) {
       recordActivity({
         category: 'offer',
@@ -952,9 +1153,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleToggleOfferActive = (offerId: string) => {
     const target = offers.find((o) => o.id === offerId);
+    const nextOffer = target ? { ...target, isActive: !target.isActive } : null;
     onUpdateOffers(
       offers.map((o) => (o.id === offerId ? { ...o, isActive: !o.isActive } : o))
     );
+    if (nextOffer) {
+      runCloudSync(
+        () => upsertFirestoreOffer(nextOffer, firebaseUser!.uid),
+        `offer "${nextOffer.name}"`
+      );
+    }
     if (target) {
       recordActivity({
         category: 'offer',
@@ -998,6 +1206,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     };
 
     onUpdateCoupons([nextCoupon, ...coupons]);
+    runCloudSync(
+      () => upsertFirestoreCoupon(nextCoupon, firebaseUser!.uid),
+      `coupon "${nextCoupon.code}"`
+    );
     const ruleSummary =
       nextCoupon.discountType === 'percent'
         ? `${nextCoupon.value}% off`
@@ -1019,7 +1231,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
   const handleToggleCouponActive = (id: string) => {
     const target = coupons.find((c) => c.id === id);
+    const nextCoupon = target ? { ...target, active: !target.active } : null;
     onUpdateCoupons(coupons.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
+    if (nextCoupon) {
+      runCloudSync(
+        () => upsertFirestoreCoupon(nextCoupon, firebaseUser!.uid),
+        `coupon "${nextCoupon.code}"`
+      );
+    }
     if (target) {
       recordActivity({
         category: 'coupon',
@@ -1035,6 +1254,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const target = coupons.find((c) => c.id === id);
     onUpdateCoupons(coupons.filter((c) => c.id !== id));
     setPendingDeleteKey(null);
+    runCloudSync(() => removeFirestoreCoupon(id), 'coupon deletion');
     if (target) {
       recordActivity({
         category: 'coupon',
@@ -1047,58 +1267,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   };
 
   // --- Activity Logs Export & Clear Handlers ---
-  const filteredActivityLogs = useMemo(
-    () =>
-      filterAdminLogs(activityLogs, {
-        category: logCategoryFilter,
-        severity: logSeverityFilter,
-        query: logSearchQuery,
-      }),
-    [activityLogs, logCategoryFilter, logSeverityFilter, logSearchQuery]
-  );
-
-  const handleExportLogsCsv = () => {
-    const csv = exportAdminLogsToCsv(filteredActivityLogs);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `save-the-paws-admin-logs-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+  const handleRecordLogsExport = (exportedCount: number) => {
     recordActivity({
       category: 'system',
       action: 'EXPORTED',
       severity: 'info',
       target: 'Activity Logs',
-      details: `Exported ${filteredActivityLogs.length} activity log entries to CSV.`,
+      details: `Exported ${exportedCount} activity log entries to CSV.`,
     });
   };
 
   const handleConfirmClearLogs = async () => {
     const clearedCount = activityLogs.length;
+    const existingIds = activityLogs.map((l) => l.id);
     setPendingDeleteKey(null);
-    if (adminToken) {
+    if (firebaseUser) {
       try {
-        const res = await fetch('/api/admin/logs', {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${adminToken}` },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { logs?: unknown };
-          const serverReset = sanitizeStoredAdminLogs(data.logs);
-          setActivityLogs(serverReset);
-          persistLocalLogs(serverReset);
-          return;
-        }
-      } catch {
-        // Fallback to local clear below
+        await clearFirestoreAdminLogs(existingIds);
+      } catch (err) {
+        reportCloudError(err, 'clearing logs');
       }
     }
     const marker = createAdminLogEntry({
-      actor: adminUsername || 'admin',
+      actor: adminEmail || 'admin',
       category: 'system',
       action: 'LOGS_CLEARED',
       severity: 'warning',
@@ -1107,6 +1298,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     });
     setActivityLogs([marker]);
     persistLocalLogs([marker]);
+    if (firebaseUser) {
+      void createFirestoreAdminLog(marker, firebaseUser.uid).catch(() => {
+        // Already saved locally
+      });
+    }
   };
 
   const availableAdminBrands = useMemo(
@@ -1132,113 +1328,49 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <Lock className="h-5 w-5" />
           </div>
           <p className="mt-4 text-sm font-medium text-[#FAF5E8]">
-            Verifying admin access…
+            Verifying Google admin access…
           </p>
         </div>
       </main>
     );
   }
 
-  if (authStatus === 'setup') {
+  if (authStatus === 'unauthorized') {
     return (
       <main className="min-h-screen bg-[#070709] flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-3xl border border-[#D4AF37]/40 bg-[#121217] p-8 shadow-2xl backdrop-blur-xl">
-          <div className="text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#F4D57B]">
-              <KeyRound className="h-6 w-6" />
-            </div>
-            <h1 className="mt-4 font-serif-display text-2xl font-semibold uppercase tracking-wider text-[#FAF5E8]">
-              First-Time Admin Setup
-            </h1>
-            <p className="mt-1.5 text-xs text-[#A9A295]">
-              Create your private administrator credentials to unlock the Save The Paws portal.
-            </p>
+        <div className="w-full max-w-md rounded-3xl border border-[#D4AF37]/40 bg-[#121217] p-8 text-center shadow-2xl">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-500/15 border border-red-500/35 text-red-300">
+            <Lock className="h-6 w-6" />
           </div>
-
-          <form onSubmit={handleSetupAdmin} className="mt-6 space-y-4">
-            <div>
-              <label
-                htmlFor="admin-setup-username"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#FAF5E8] mb-1.5"
-              >
-                Admin Username
-              </label>
-              <input
-                id="admin-setup-username"
-                type="text"
-                value={usernameInput}
-                onChange={(e) => setUsernameInput(e.target.value)}
-                placeholder="Choose username (e.g. admin)"
-                required
-                minLength={3}
-                autoComplete="username"
-                className="w-full rounded-xl border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2.5 text-xs text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-setup-password"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#FAF5E8] mb-1.5"
-              >
-                New Admin Password (min. 8 chars)
-              </label>
-              <input
-                id="admin-setup-password"
-                type="password"
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="Enter a strong password"
-                required
-                minLength={8}
-                autoComplete="new-password"
-                className="w-full rounded-xl border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2.5 text-xs text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-setup-confirm"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#FAF5E8] mb-1.5"
-              >
-                Confirm Password
-              </label>
-              <input
-                id="admin-setup-confirm"
-                type="password"
-                value={confirmPasswordInput}
-                onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                placeholder="Re-enter password"
-                required
-                minLength={8}
-                autoComplete="new-password"
-                className="w-full rounded-xl border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2.5 text-xs text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
-              />
-            </div>
-
-            {loginError && (
-              <p
-                role="alert"
-                className="text-xs font-medium text-red-400 bg-red-950/40 border border-red-500/30 rounded-lg p-2.5"
-              >
-                {loginError}
-              </p>
-            )}
-
+          <h1 className="mt-4 font-serif-display text-2xl font-semibold uppercase tracking-wider text-[#FAF5E8]">
+            Access Restricted
+          </h1>
+          <p role="alert" className="mt-3 text-xs leading-relaxed text-[#CFC9BD]">
+            <strong className="text-[#FAF5E8]">{adminEmail || 'This Google account'}</strong> is
+            not listed as an authorized Save The Paws administrator. Ask the store owner to grant
+            access under <strong>Admin Access</strong>, or sign in with an authorized Google
+            account.
+          </p>
+          <div className="mt-6 flex flex-col gap-3">
             <button
-              type="submit"
+              type="button"
               disabled={authSubmitting}
+              onClick={() => void handleGoogleSignIn()}
               className="w-full rounded-full bg-gradient-to-r from-[#E5B84B] to-[#C6982D] py-3 text-xs font-semibold text-[#09090B] hover:brightness-110 shadow-lg cursor-pointer transition-all disabled:opacity-60"
             >
-              {authSubmitting ? 'Saving Credentials…' : 'Set Password & Enter Portal'}
+              {authSubmitting ? 'Opening Google…' : 'Switch Google Account'}
             </button>
-          </form>
-
-          <div className="mt-6 border-t border-[#D4AF37]/20 pt-4 text-center">
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full rounded-full border border-[#D4AF37]/35 bg-[#1A1A22] py-2.5 text-xs font-semibold text-[#FAF5E8] hover:border-[#E5B84B] cursor-pointer"
+            >
+              Sign Out
+            </button>
             <button
               type="button"
               onClick={onBackHome}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#E5B84B] hover:underline cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-[#E5B84B] hover:underline cursor-pointer py-1"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Return to Public Website</span>
@@ -1254,73 +1386,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <main className="min-h-screen bg-[#070709] flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md rounded-3xl border border-[#D4AF37]/40 bg-[#121217] p-8 shadow-2xl backdrop-blur-xl">
           <div className="text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#F4D57B]">
-              <Lock className="h-6 w-6" />
+            <div className="mx-auto flex justify-center">
+              <BrandLogo variant="header" size={68} />
             </div>
             <h1 className="mt-4 font-serif-display text-2xl font-semibold uppercase tracking-wider text-[#FAF5E8]">
-              Restricted Admin Portal
+              Save The Paws Admin Portal
             </h1>
-            <p className="mt-1.5 text-xs text-[#A9A295]">
-              Save The Paws Secure Management System. Authorized personnel only.
+            <p className="mt-2 text-xs leading-relaxed text-[#A9A295]">
+              Sign in with an authorized Google account to manage clinic bookings, store pickup
+              orders, products, pricing, offers, coupons, clinic services, and client handover
+              access. Changes sync live across all customer devices.
             </p>
           </div>
 
-          <form onSubmit={handleLogin} className="mt-6 space-y-4">
-            <div>
-              <label
-                htmlFor="admin-login-username"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#FAF5E8] mb-1.5"
-              >
-                Admin Username
-              </label>
-              <input
-                id="admin-login-username"
-                type="text"
-                value={usernameInput}
-                onChange={(e) => setUsernameInput(e.target.value)}
-                placeholder="Enter username"
-                required
-                autoComplete="username"
-                className="w-full rounded-xl border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2.5 text-xs text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-login-password"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#FAF5E8] mb-1.5"
-              >
-                Admin Password
-              </label>
-              <input
-                id="admin-login-password"
-                type="password"
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="Enter password"
-                required
-                autoComplete="current-password"
-                className="w-full rounded-xl border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2.5 text-xs text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
-              />
-            </div>
-
+          <div className="mt-6 space-y-4">
             {loginError && (
               <p
                 role="alert"
-                className="text-xs font-medium text-red-400 bg-red-950/40 border border-red-500/30 rounded-lg p-2.5"
+                className="text-xs font-medium text-red-300 bg-red-950/40 border border-red-500/35 rounded-xl p-3"
               >
                 {loginError}
               </p>
             )}
 
             <button
-              type="submit"
+              type="button"
               disabled={authSubmitting}
-              className="w-full rounded-full bg-gradient-to-r from-[#E5B84B] to-[#C6982D] py-3 text-xs font-semibold text-[#09090B] hover:brightness-110 shadow-lg cursor-pointer transition-all disabled:opacity-60"
+              onClick={() => void handleGoogleSignIn()}
+              className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-gradient-to-r from-[#E5B84B] to-[#C6982D] py-3.5 px-5 text-xs font-semibold text-[#09090B] hover:brightness-110 shadow-lg cursor-pointer transition-all disabled:opacity-60"
             >
-              {authSubmitting ? 'Signing In…' : 'Sign In to Admin Portal'}
+              <ShieldCheck className="h-4 w-4" />
+              <span>{authSubmitting ? 'Connecting to Google…' : 'Sign In with Google'}</span>
             </button>
-          </form>
+          </div>
 
           <div className="mt-6 border-t border-[#D4AF37]/20 pt-4 text-center">
             <button
@@ -1343,15 +1441,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       <div className="border-b border-[#D4AF37]/30 bg-[#121217] px-4 md:px-8 py-5">
         <div className="mx-auto max-w-7xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2E7D4A]/20 border border-[#2E7D4A]/40 text-[#4ADE80]">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
+            <BrandLogo variant="header" size={46} />
             <div>
               <h1 className="font-serif-display text-xl font-semibold uppercase text-[#FAF5E8]">
                 Save The Paws Admin Dashboard
               </h1>
               <p className="text-xs text-[#A9A295]">
-                Signed in as <strong className="text-[#F4D57B]">{adminUsername}</strong> · Manage products, offers, coupons, and clinic services
+                Signed in as <strong className="text-[#F4D57B]">{adminEmail}</strong> · Live
+                Firestore sync active
               </p>
             </div>
           </div>
@@ -1366,16 +1463,85 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               className="rounded-full bg-red-950/60 border border-red-500/40 px-4 py-2 text-xs font-semibold text-red-200 hover:bg-red-900/60 cursor-pointer"
             >
-              Logout Admin
+              Sign Out
             </button>
           </div>
         </div>
 
+        {cloudSyncError && (
+          <div
+            role="alert"
+            className="mx-auto max-w-7xl mt-4 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-200"
+          >
+            <span>{cloudSyncError}</span>
+            <button
+              type="button"
+              onClick={() => setCloudSyncError('')}
+              aria-label="Dismiss sync notice"
+              className="text-amber-300 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         {/* Tab Switcher */}
         <div className="mx-auto max-w-7xl mt-6 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('bookings');
+              setPendingDeleteKey(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'bookings'
+                ? 'bg-gradient-to-r from-[#E5B84B] to-[#C6982D] text-[#09090B]'
+                : 'bg-[#1A1A22] text-[#C7C1B5] border border-[#D4AF37]/20 hover:text-white'
+            }`}
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            <span>Bookings ({appointments.length})</span>
+            {appointments.filter((a) => a.status === 'Pending').length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  activeTab === 'bookings'
+                    ? 'bg-[#09090B] text-[#F4D57B]'
+                    : 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                }`}
+              >
+                {appointments.filter((a) => a.status === 'Pending').length} new
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('orders');
+              setPendingDeleteKey(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'orders'
+                ? 'bg-gradient-to-r from-[#E5B84B] to-[#C6982D] text-[#09090B]'
+                : 'bg-[#1A1A22] text-[#C7C1B5] border border-[#D4AF37]/20 hover:text-white'
+            }`}
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            <span>Orders ({pickupOrders.length})</span>
+            {pickupOrders.filter((o) => o.status === 'Pending').length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  activeTab === 'orders'
+                    ? 'bg-[#09090B] text-[#F4D57B]'
+                    : 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                }`}
+              >
+                {pickupOrders.filter((o) => o.status === 'Pending').length} new
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -1435,11 +1601,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           <button
             type="button"
             onClick={() => {
+              setActiveTab('access');
+              setPendingDeleteKey(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'access'
+                ? 'bg-gradient-to-r from-[#E5B84B] to-[#C6982D] text-[#09090B]'
+                : 'bg-[#1A1A22] text-[#C7C1B5] border border-[#D4AF37]/20 hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>Admin Access ({Math.max(1, adminMembers.length)})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setActiveTab('logs');
               setPendingDeleteKey(null);
-              if (adminToken) {
-                void syncLogsFromServer(adminToken);
-              }
             }}
             className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold transition-all cursor-pointer ${
               activeTab === 'logs'
@@ -1729,6 +1907,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                       ? `${p.variants.length} packs: ${p.variants.map((v) => v.unit).join(', ')}`
                                       : p.unit}
                                     {p.images && p.images.length > 1 ? ` · ${p.images.length} images` : ''}
+                                    {!isProduct3dMockupEnabled(p) ? ' · 2D Photo' : ' · 3D'}
                                     {p.seoMetaTitle || p.seoMetaDescription ? ' · Custom SEO' : ''}
                                   </p>
                                 </div>
@@ -1839,6 +2018,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             {p.variants && p.variants.length > 1
                               ? `${p.variants.length} packs: ${p.variants.map((v) => v.unit).join(', ')}`
                               : p.unit}
+                            {!isProduct3dMockupEnabled(p) ? ' · 2D Photo' : ' · 3D'}
                           </p>
                         </div>
                       </div>
@@ -2145,422 +2325,54 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
           </div>
         ) : activeTab === 'offers' ? (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="font-serif-display text-xl font-semibold text-[#FAF5E8]">
-                  Homepage Popup &amp; Store Discount Offers
-                </h2>
-                <p className="text-xs text-[#A9A295]">
-                  Schedule %-off offers on specific products with real-time start/end countdowns.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleOpenAddOffer}
-                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#E5B84B] to-[#C6982D] px-5 py-2.5 text-xs font-semibold text-[#09090B] hover:brightness-110 shadow-lg cursor-pointer self-start sm:self-auto"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Add Discount Offer</span>
-              </button>
-            </div>
-
-            {offers.length === 0 ? (
-              <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#121217] p-10 text-center space-y-3">
-                <p className="font-serif-display text-lg text-[#FAF5E8]">
-                  No discount offers configured yet
-                </p>
-                <p className="text-xs text-[#A9A295]">
-                  Create a promotional offer to show a live countdown popup on the homepage and discount selected store products.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {offers.map((offer) => {
-                  const phase = getOfferPhase(offer, adminNowMs);
-                  const targetMs =
-                    phase === 'upcoming'
-                      ? Date.parse(offer.validFrom)
-                      : Date.parse(offer.validTo);
-                  const parts = Number.isFinite(targetMs)
-                    ? getCountdownParts(targetMs, adminNowMs)
-                    : null;
-                  const affectedProducts = products.filter((p) =>
-                    offer.productIds.includes(p.id)
-                  );
-                  const deleteKey = `offer:${offer.id}`;
-                  const confirmingDelete = pendingDeleteKey === deleteKey;
-
-                  return (
-                    <div
-                      key={offer.id}
-                      data-testid={`admin-offer-card-${offer.id}`}
-                      className="rounded-2xl border border-[#D4AF37]/30 bg-[#121217] overflow-hidden shadow-xl flex flex-col justify-between"
-                    >
-                      <div>
-                        {offer.image ? (
-                          <div className="relative h-40 w-full overflow-hidden bg-[#0D0D12] border-b border-[#D4AF37]/20">
-                            <img
-                              src={offer.image}
-                              alt={offer.name}
-                              className="h-full w-full object-cover"
-                            />
-                            <span className="absolute left-3 top-3 rounded bg-[#E5B84B] px-2.5 py-1 text-xs font-bold text-[#09090B] tabular-nums">
-                              {offer.discountPercent}% OFF
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="px-5 pt-5">
-                            <span className="inline-block rounded bg-[#E5B84B] px-2.5 py-1 text-xs font-bold text-[#09090B] tabular-nums">
-                              {offer.discountPercent}% OFF
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="p-5 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold border ${
-                                phase === 'active'
-                                  ? 'bg-[#2E7D4A]/20 text-[#4ADE80] border-[#2E7D4A]/45'
-                                  : phase === 'upcoming'
-                                    ? 'bg-amber-950/60 text-[#F4D57B] border-[#D4AF37]/45'
-                                    : 'bg-zinc-900 text-[#9A9386] border-zinc-700'
-                              }`}
-                            >
-                              <Clock className="h-3 w-3" />
-                              <span>
-                                {phase === 'active' && parts
-                                  ? `Active · Ends in ${parts.days}d ${String(parts.hours).padStart(2, '0')}h ${String(parts.minutes).padStart(2, '0')}m ${String(parts.seconds).padStart(2, '0')}s`
-                                  : phase === 'upcoming' && parts
-                                    ? `Upcoming · Starts in ${parts.days}d ${String(parts.hours).padStart(2, '0')}h ${String(parts.minutes).padStart(2, '0')}m ${String(parts.seconds).padStart(2, '0')}s`
-                                    : phase === 'expired'
-                                      ? 'Expired'
-                                      : 'Paused'}
-                              </span>
-                            </span>
-
-                            <button
-                              type="button"
-                              onClick={() => handleToggleOfferActive(offer.id)}
-                              className="text-[11px] font-medium text-[#E5B84B] hover:underline cursor-pointer"
-                            >
-                              {offer.isActive ? 'Pause Offer' : 'Enable Offer'}
-                            </button>
-                          </div>
-
-                          <div>
-                            <h3 className="font-serif-display text-lg font-semibold text-[#FAF5E8]">
-                              {offer.name}
-                            </h3>
-                            {offer.description && (
-                              <p className="mt-1 text-xs text-[#C2BCB0] line-clamp-2">
-                                {offer.description}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="rounded-xl border border-[#D4AF37]/20 bg-[#17171E] p-3 text-[11px] text-[#CFC9BD] space-y-1">
-                            <p>
-                              <span className="text-[#8E8779]">Valid From:</span>{' '}
-                              <span className="tabular-nums font-medium">
-                                {(offer.validFrom ?? '').replace('T', ' ')}
-                              </span>
-                            </p>
-                            <p>
-                              <span className="text-[#8E8779]">Valid To:</span>{' '}
-                              <span className="tabular-nums font-medium">
-                                {(offer.validTo ?? '').replace('T', ' ')}
-                              </span>
-                            </p>
-                            <p>
-                              <span className="text-[#8E8779]">
-                                Specific Products ({affectedProducts.length}):
-                              </span>{' '}
-                              <span className="text-[#F4D57B]">
-                                {affectedProducts.length > 0
-                                  ? affectedProducts.map((p) => p.name).join(', ')
-                                  : 'None selected'}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="px-5 pb-5 pt-2 flex items-center justify-end gap-2 border-t border-[#D4AF37]/15">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditOffer(offer)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#1A1A22] border border-[#D4AF37]/30 px-3.5 py-1.5 text-xs text-[#FAF5E8] hover:border-[#E5B84B] cursor-pointer"
-                        >
-                          <Edit className="h-3.5 w-3.5" />
-                          <span>Edit Offer</span>
-                        </button>
-                        {confirmingDelete ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleConfirmDeleteOffer(offer.id)}
-                              className="inline-flex items-center rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 cursor-pointer"
-                            >
-                              Confirm Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteKey(null)}
-                              className="inline-flex items-center rounded-lg border border-[#D4AF37]/30 bg-[#1A1A22] px-2.5 py-1.5 text-xs text-[#CFC9BD] cursor-pointer"
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteKey(deleteKey)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-red-950/40 border border-red-500/30 px-3.5 py-1.5 text-xs text-red-300 hover:bg-red-900/60 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <AdminOffersTab
+            offers={offers}
+            products={products}
+            adminNowMs={adminNowMs}
+            pendingDeleteKey={pendingDeleteKey}
+            onSetPendingDeleteKey={setPendingDeleteKey}
+            onAddOffer={handleOpenAddOffer}
+            onEditOffer={handleOpenEditOffer}
+            onToggleOfferActive={handleToggleOfferActive}
+            onConfirmDeleteOffer={handleConfirmDeleteOffer}
+          />
         ) : null}
 
+        {activeTab === 'bookings' && (
+          <AdminBookingsTab
+            appointments={appointments}
+            onUpdateStatus={handleUpdateAppointmentStatus}
+            onDelete={handleDeleteAppointment}
+          />
+        )}
+
+        {activeTab === 'orders' && (
+          <AdminOrdersTab
+            orders={pickupOrders}
+            onUpdateStatus={handleUpdateOrderStatus}
+            onDelete={handleDeleteOrder}
+          />
+        )}
+
+        {activeTab === 'access' && firebaseUser && (
+          <AdminAccessTab
+            currentUserEmail={adminEmail || firebaseUser.email || ''}
+            currentUserUid={firebaseUser.uid}
+            members={adminMembers}
+            onAddAdmin={handleAddAdminMember}
+            onToggleActive={handleToggleAdminMemberActive}
+            onRemoveMember={handleRemoveAdminMember}
+          />
+        )}
+
         {activeTab === 'logs' && (
-          <div className="space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
-                <h2 className="font-serif-display text-xl font-semibold text-[#FAF5E8]">
-                  Admin Panel Activity Logs
-                </h2>
-                <p className="text-xs text-[#A9A295]">
-                  Complete audit trail of sign-ins, product updates, discount offers, cart coupons, and clinic service edits.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (adminToken) void syncLogsFromServer(adminToken);
-                  }}
-                  disabled={logsRefreshing}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2 text-xs font-semibold text-[#FAF5E8] hover:border-[#E5B84B] disabled:opacity-60 cursor-pointer"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${logsRefreshing ? 'animate-spin' : ''}`} />
-                  <span>Refresh</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportLogsCsv}
-                  disabled={filteredActivityLogs.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#E5B84B] to-[#C6982D] px-4 py-2 text-xs font-semibold text-[#09090B] hover:brightness-110 disabled:opacity-50 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Export CSV</span>
-                </button>
-                {pendingDeleteKey === 'logs:clear' ? (
-                  <div className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-950/50 px-3 py-1.5">
-                    <span className="text-[11px] font-medium text-red-200">Clear all logs?</span>
-                    <button
-                      type="button"
-                      onClick={handleConfirmClearLogs}
-                      className="rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-red-500 cursor-pointer"
-                    >
-                      Confirm Clear
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPendingDeleteKey(null)}
-                      className="rounded-full border border-[#D4AF37]/30 bg-[#1A1A22] px-2.5 py-1 text-[11px] text-[#CFC9BD] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setPendingDeleteKey('logs:clear')}
-                    disabled={activityLogs.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-red-950/40 border border-red-500/35 px-4 py-2 text-xs font-semibold text-red-300 hover:bg-red-900/60 disabled:opacity-50 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Clear Logs</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Summary KPI Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#121217] p-4">
-                <p className="text-[11px] uppercase tracking-wider text-[#8E8779]">Total Events</p>
-                <p className="mt-1 font-serif-display text-2xl font-semibold text-[#FAF5E8] tabular-nums">
-                  {activityLogs.length}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#121217] p-4">
-                <p className="text-[11px] uppercase tracking-wider text-[#8E8779]">Auth &amp; Security</p>
-                <p className="mt-1 font-serif-display text-2xl font-semibold text-[#F4D57B] tabular-nums">
-                  {activityLogs.filter((l) => l.category === 'auth').length}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#121217] p-4">
-                <p className="text-[11px] uppercase tracking-wider text-[#8E8779]">Products &amp; Services</p>
-                <p className="mt-1 font-serif-display text-2xl font-semibold text-[#4ADE80] tabular-nums">
-                  {
-                    activityLogs.filter(
-                      (l) => l.category === 'product' || l.category === 'service'
-                    ).length
-                  }
-                </p>
-              </div>
-              <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#121217] p-4">
-                <p className="text-[11px] uppercase tracking-wider text-[#8E8779]">Offers &amp; Coupons</p>
-                <p className="mt-1 font-serif-display text-2xl font-semibold text-[#38BDF8] tabular-nums">
-                  {
-                    activityLogs.filter(
-                      (l) => l.category === 'offer' || l.category === 'coupon'
-                    ).length
-                  }
-                </p>
-              </div>
-            </div>
-
-            {/* Filter & Search Bar */}
-            <div className="rounded-2xl border border-[#D4AF37]/25 bg-[#121217] p-4 space-y-3">
-              <div className="flex flex-col md:flex-row md:items-center gap-3">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#E5B84B]" />
-                  <input
-                    type="search"
-                    value={logSearchQuery}
-                    onChange={(e) => setLogSearchQuery(e.target.value)}
-                    placeholder="Search logs by action, item name, change details, or admin..."
-                    aria-label="Search activity logs"
-                    className="w-full rounded-full border border-[#D4AF37]/35 bg-[#1A1A22] py-2 pl-10 pr-4 text-xs text-[#FAF5E8] placeholder:text-[#8E8779] focus:border-[#E5B84B] focus:outline-none"
-                  />
-                </div>
-
-                <select
-                  aria-label="Filter logs by severity"
-                  value={logSeverityFilter}
-                  onChange={(e) =>
-                    setLogSeverityFilter(e.target.value as AdminLogSeverity | 'all')
-                  }
-                  className="rounded-full border border-[#D4AF37]/35 bg-[#1A1A22] px-4 py-2 text-xs text-[#FAF5E8] focus:border-[#E5B84B] focus:outline-none"
-                >
-                  <option value="all">All Severities</option>
-                  <option value="success">Success</option>
-                  <option value="info">Info</option>
-                  <option value="warning">Warning</option>
-                  <option value="danger">Critical / Deletions</option>
-                </select>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    ['all', 'All Categories'],
-                    ['auth', 'Auth'],
-                    ['product', 'Products'],
-                    ['offer', 'Offers'],
-                    ['coupon', 'Coupons'],
-                    ['service', 'Services'],
-                    ['system', 'System'],
-                  ] as const
-                ).map(([catKey, label]) => (
-                  <button
-                    key={catKey}
-                    type="button"
-                    onClick={() => setLogCategoryFilter(catKey)}
-                    className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition-all cursor-pointer ${
-                      logCategoryFilter === catKey
-                        ? 'bg-[#E5B84B] text-[#09090B]'
-                        : 'bg-[#1A1A22] text-[#C7C1B5] border border-[#D4AF37]/20 hover:text-white'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Logs Table */}
-            <div className="rounded-2xl border border-[#D4AF37]/30 bg-[#121217] overflow-hidden shadow-xl">
-              {filteredActivityLogs.length === 0 ? (
-                <div className="p-10 text-center space-y-2">
-                  <p className="font-serif-display text-lg text-[#FAF5E8]">
-                    No matching activity logs found
-                  </p>
-                  <p className="text-xs text-[#A9A295]">
-                    {activityLogs.length === 0
-                      ? 'Every sign-in, edit, creation, toggle, and deletion in the Admin Panel will appear here automatically.'
-                      : 'Try clearing your search or selecting a different category filter.'}
-                  </p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-[#FAF5E8]">
-                    <thead className="bg-[#1A1A22] text-[#F4D57B] uppercase tracking-wider border-b border-[#D4AF37]/25">
-                      <tr>
-                        <th className="p-3.5 whitespace-nowrap">Timestamp</th>
-                        <th className="p-3.5 whitespace-nowrap">Category</th>
-                        <th className="p-3.5 whitespace-nowrap">Action</th>
-                        <th className="p-3.5">Target</th>
-                        <th className="p-3.5">Details</th>
-                        <th className="p-3.5 whitespace-nowrap">Admin</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#D4AF37]/15">
-                      {filteredActivityLogs.map((log) => {
-                        const severityStyles: Record<AdminLogSeverity, string> = {
-                          success: 'bg-[#2E7D4A]/20 text-[#4ADE80] border-[#2E7D4A]/45',
-                          info: 'bg-[#0369A1]/20 text-[#38BDF8] border-[#38BDF8]/40',
-                          warning: 'bg-amber-950/50 text-amber-300 border-amber-500/40',
-                          danger: 'bg-red-950/60 text-red-300 border-red-500/45',
-                        };
-                        return (
-                          <tr key={log.id} className="hover:bg-[#191922]/60 transition-colors">
-                            <td className="p-3.5 whitespace-nowrap text-[11px] text-[#A9A295] tabular-nums">
-                              {formatAdminLogTimestamp(log.timestamp)}
-                            </td>
-                            <td className="p-3.5 whitespace-nowrap">
-                              <span className="rounded-full border border-[#D4AF37]/25 bg-[#1A1A22] px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#F4D57B]">
-                                {log.category}
-                              </span>
-                            </td>
-                            <td className="p-3.5 whitespace-nowrap">
-                              <span
-                                className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${severityStyles[log.severity]}`}
-                              >
-                                {log.action.replace(/_/g, ' ')}
-                              </span>
-                            </td>
-                            <td className="p-3.5 font-semibold text-[#FAF5E8] max-w-[200px] truncate">
-                              {log.target}
-                            </td>
-                            <td className="p-3.5 text-[#CFC9BD] leading-relaxed min-w-[240px]">
-                              {log.details}
-                            </td>
-                            <td className="p-3.5 whitespace-nowrap font-mono text-[11px] text-[#E5B84B]">
-                              {log.actor}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
+          <AdminActivityLogsTab
+            activityLogs={activityLogs}
+            pendingDeleteKey={pendingDeleteKey}
+            onSetPendingDeleteKey={setPendingDeleteKey}
+            onConfirmClearLogs={handleConfirmClearLogs}
+            onRecordExport={handleRecordLogsExport}
+          />
         )}
       </div>
 
@@ -2679,15 +2491,74 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
 
-              {/* Product Images Gallery Upload (Up to 10 images) */}
-              <div className="space-y-2 rounded-2xl border border-[#D4AF37]/25 bg-[#101015] p-4">
-                <div className="flex items-center justify-between gap-2">
+              {/* Product Front & Back Photos (Strictly 2 Slots) + 3D/2D Display Toggle */}
+              <div className="space-y-3 rounded-2xl border border-[#D4AF37]/25 bg-[#101015] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-xs font-semibold uppercase text-[#FAF5E8]">
-                    Product Images ({prodForm.images.length}/10 uploaded)
+                    Product Photos ({(prodForm.frontImage ? 1 : 0) + (prodForm.backImage ? 1 : 0)}/2 uploaded)
                   </label>
-                  <span className="text-[10px] text-[#A9A295]">
-                    Upload up to 10 photos (PNG/JPG/WebP); image #1 is the main cover
+                  <span className="text-[10.5px] text-[#A9A295]">
+                    {prodForm.use3dMockup
+                      ? 'Upload Front & Back photos (PNG/JPG/WebP) — 3D shape & size auto-detected'
+                      : 'Upload Front & Back photos (PNG/JPG/WebP) — displayed as crisp 2D studio photos'}
                   </span>
+                </div>
+
+                {/* Per-Product 3D Mockup vs Standard 2D Photo Selector */}
+                <div
+                  data-testid="product-display-mode-control"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[#D4AF37]/25 bg-[#16161D] px-3.5 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#FAF5E8]">
+                      Storefront Display Style
+                    </p>
+                    <p className="text-[10.5px] text-[#A9A295] leading-snug">
+                      {prodForm.use3dMockup
+                        ? 'Generates an interactive auto-rotating 3D packaging model from your photos.'
+                        : 'Shows your original 2D photos directly (best for toys, collars, bowls, or custom shapes).'}
+                    </p>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Choose 3D mockup or 2D photo display"
+                    className="inline-flex shrink-0 items-center rounded-xl border border-[#D4AF37]/35 bg-[#101015] p-0.5 self-start sm:self-center"
+                  >
+                    <button
+                      type="button"
+                      data-testid="toggle-3d-mockup-on"
+                      aria-pressed={prodForm.use3dMockup}
+                      onClick={() =>
+                        setProdForm((prev) => ({ ...prev, use3dMockup: true }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        prodForm.use3dMockup
+                          ? 'bg-[#E5B84B] text-[#09090B]'
+                          : 'text-[#CFC9BD] hover:text-[#FAF5E8]'
+                      }`}
+                    >
+                      <Rotate3d className="h-3.5 w-3.5" />
+                      <span>3D Mockup</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="toggle-3d-mockup-off"
+                      aria-pressed={!prodForm.use3dMockup}
+                      onClick={() => {
+                        setDetectedMockupInfo(null);
+                        setProdForm((prev) => ({ ...prev, use3dMockup: false }));
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        !prodForm.use3dMockup
+                          ? 'bg-[#E5B84B] text-[#09090B]'
+                          : 'text-[#CFC9BD] hover:text-[#FAF5E8]'
+                      }`}
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      <span>2D Photo Only</span>
+                    </button>
+                  </div>
                 </div>
 
                 {productImageError && (
@@ -2696,70 +2567,221 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </p>
                 )}
 
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  {prodForm.images.map((imgUrl, idx) => (
-                    <div
-                      key={idx}
-                      className="relative h-18 w-18 rounded-xl bg-[#F7F4EC] border border-[#D4AF37]/30 overflow-hidden group"
-                    >
-                      <img
-                        src={imgUrl}
-                        alt={`Uploaded photo ${idx + 1}`}
-                        className="h-full w-full object-contain p-1 mix-blend-multiply"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveProductImage(idx)}
-                        className="absolute inset-0 bg-black/70 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity text-[11px] font-bold cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                      <span className="absolute bottom-0 left-0 bg-[#E5B84B] text-[#09090B] text-[9px] px-1.5 font-semibold">
-                        #{idx + 1}
-                      </span>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {/* Slot 1: Front Image */}
+                  <div
+                    data-testid="admin-front-image-slot"
+                    className="rounded-xl border border-[#D4AF37]/30 bg-[#17171E] p-3 flex items-center gap-3"
+                  >
+                    {prodForm.frontImage ? (
+                      <div className="relative h-20 w-20 rounded-xl bg-[#F7F4EC] border border-[#D4AF37]/35 overflow-hidden shrink-0">
+                        <img
+                          src={prodForm.frontImage}
+                          alt="Product Front view"
+                          className="h-full w-full object-contain p-1 mix-blend-multiply"
+                        />
+                        <span className="absolute bottom-0 left-0 bg-[#E5B84B] text-[#09090B] text-[9px] px-1.5 font-bold uppercase">
+                          Front
+                        </span>
+                      </div>
+                    ) : (
+                      <label className="flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#D4AF37]/45 bg-[#121218] text-[#E5B84B] hover:border-[#E5B84B] cursor-pointer">
+                        <Upload className="h-4 w-4 mb-1" />
+                        <span className="text-[10px] font-semibold">Front</span>
+                        <input
+                          type="file"
+                          data-testid="front-image-input"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                          onChange={(e) => handleProductFaceUpload('front', e)}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
 
-                  {prodForm.images.length < 10 && (
-                    <label className="flex h-18 w-18 flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#D4AF37]/40 bg-[#1A1A22] text-[#E5B84B] hover:border-[#E5B84B] cursor-pointer">
-                      <Upload className="h-4 w-4 mb-1" />
-                      <span className="text-[10px] font-medium">Upload</span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
-                        multiple
-                        onChange={handleImageFilesChange}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-xs font-semibold text-[#FAF5E8]">
+                        1. Front Photo
+                      </p>
+                      <p className="text-[10.5px] text-[#A9A295] leading-snug">
+                        {prodForm.use3dMockup
+                          ? 'Main cover & 3D front face. Shape (bottle, dropper, pouch, bag, jar, box) is detected from this photo.'
+                          : 'Main cover photo shown on store cards, quick view, and full-screen gallery.'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <label className="inline-flex items-center gap-1 rounded-lg border border-[#D4AF37]/40 bg-[#121218] px-2.5 py-1 text-[10.5px] font-semibold text-[#F4D57B] hover:border-[#E5B84B] cursor-pointer">
+                          <Upload className="h-3 w-3" />
+                          <span>{prodForm.frontImage ? 'Replace Front' : 'Upload Front'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                            onChange={(e) => handleProductFaceUpload('front', e)}
+                            className="hidden"
+                          />
+                        </label>
+                        {prodForm.frontImage && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearProductFace('front')}
+                            className="text-[10.5px] font-medium text-rose-300 hover:text-rose-200 cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Slot 2: Back Image */}
+                  <div
+                    data-testid="admin-back-image-slot"
+                    className="rounded-xl border border-[#D4AF37]/30 bg-[#17171E] p-3 flex items-center gap-3"
+                  >
+                    {prodForm.backImage ? (
+                      <div className="relative h-20 w-20 rounded-xl bg-[#F7F4EC] border border-[#D4AF37]/35 overflow-hidden shrink-0">
+                        <img
+                          src={prodForm.backImage}
+                          alt="Product Back view"
+                          className="h-full w-full object-contain p-1 mix-blend-multiply"
+                        />
+                        <span className="absolute bottom-0 left-0 bg-[#2A2A35] text-[#F4D57B] text-[9px] px-1.5 font-bold uppercase">
+                          Back
+                        </span>
+                      </div>
+                    ) : (
+                      <label className="flex h-20 w-20 shrink-0 flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#D4AF37]/35 bg-[#121218] text-[#CFC9BD] hover:border-[#E5B84B] hover:text-[#E5B84B] cursor-pointer">
+                        <Upload className="h-4 w-4 mb-1" />
+                        <span className="text-[10px] font-semibold">Back</span>
+                        <input
+                          type="file"
+                          data-testid="back-image-input"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                          onChange={(e) => handleProductFaceUpload('back', e)}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-xs font-semibold text-[#FAF5E8]">
+                        2. Back Photo
+                      </p>
+                      <p className="text-[10.5px] text-[#A9A295] leading-snug">
+                        {prodForm.use3dMockup
+                          ? 'Wraps onto the 3D back side as the product rotates. Leave blank for an auto-generated nutrition label.'
+                          : 'Optional second photo customers can switch to inside quick view and full-screen gallery.'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <label className="inline-flex items-center gap-1 rounded-lg border border-[#D4AF37]/40 bg-[#121218] px-2.5 py-1 text-[10.5px] font-semibold text-[#F4D57B] hover:border-[#E5B84B] cursor-pointer">
+                          <Upload className="h-3 w-3" />
+                          <span>{prodForm.backImage ? 'Replace Back' : 'Upload Back'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                            onChange={(e) => handleProductFaceUpload('back', e)}
+                            className="hidden"
+                          />
+                        </label>
+                        {prodForm.backImage && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearProductFace('back')}
+                            className="text-[10.5px] font-medium text-rose-300 hover:text-rose-200 cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Live 3D Auto-Orbit Mockup Preview of Uploaded Cover Photo */}
-                {prodForm.images.length > 0 && (
+                {/* Live Preview: 3D Auto-Orbit Mockup OR Standard 2D Photo Preview */}
+                {prodForm.frontImage && (
                   <div
-                    data-testid="admin-3d-preview"
+                    data-testid={prodForm.use3dMockup ? 'admin-3d-preview' : 'admin-2d-preview'}
                     className="mt-3 flex flex-col sm:flex-row items-center gap-4 rounded-xl border border-[#D4AF37]/30 bg-[#15151C] p-3"
                   >
-                    <Product3DMockup
-                      src={prodForm.images[0]}
-                      alt={prodForm.name || 'Uploaded Product'}
-                      brand={prodForm.brand || 'Save The Paws'}
-                      unit={prodForm.variants[0]?.unit || prodForm.unit || '3 kgs'}
-                      subCategory={prodForm.subCategory}
-                      fallbackLabel={prodForm.brand || 'Product'}
-                      interactiveDrag={true}
-                      showHintBadge={true}
-                      containerClassName="h-32 w-32 rounded-xl border border-[#D4AF37]/35 shrink-0"
-                    />
-                    <div className="space-y-1 text-center sm:text-left">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#F4D57B]">
-                        Live 3D Auto-Orbit Mockup
-                      </p>
-                      <p className="text-xs text-[#CFC9BD] leading-relaxed">
-                        Uploaded cover photo #1 is automatically converted into a 360° rotating 3D packaging mockup for the Store Page and Bestseller Section. Drag the preview to inspect any angle.
-                      </p>
-                    </div>
+                    {prodForm.use3dMockup ? (
+                      <>
+                        <Product3DMockup
+                          src={prodForm.frontImage}
+                          backSrc={prodForm.backImage || undefined}
+                          alt={prodForm.name || 'Uploaded Product'}
+                          brand={prodForm.brand || 'Save The Paws'}
+                          unit={prodForm.variants[0]?.unit || prodForm.unit || '3 kgs'}
+                          subCategory={prodForm.subCategory}
+                          fallbackLabel={prodForm.brand || 'Product'}
+                          interactiveDrag={true}
+                          showHintBadge={true}
+                          onShapeDetected={setDetectedMockupInfo}
+                          containerClassName="h-32 w-32 rounded-xl border border-[#D4AF37]/35 shrink-0"
+                        />
+                        <div className="space-y-1.5 text-center sm:text-left">
+                          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#F4D57B]">
+                              Live 3D Auto-Orbit Mockup
+                            </p>
+                            {detectedMockupInfo && (
+                              <span
+                                data-testid="detected-shape-badge"
+                                className="rounded-md border border-[#E5B84B]/45 bg-[#E5B84B]/15 px-2 py-0.5 text-[10px] font-semibold text-[#F4D57B]"
+                              >
+                                {MOCKUP_SHAPE_LABELS[detectedMockupInfo.shape]}
+                                {detectedMockupInfo.detectedFromPhoto ? ' · Auto-Detected' : ''}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#CFC9BD] leading-relaxed">
+                            {prodForm.backImage
+                              ? 'Both Front and Back photos are mapped onto this rotating 3D model with automatic silhouette & size detection. Drag to inspect 360°.'
+                              : 'Front photo is mapped onto this auto-detected 3D packaging model. Upload a Back photo above to wrap real rear artwork too.'}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="relative h-28 w-28 rounded-xl border border-[#D4AF37]/35 bg-[radial-gradient(circle_at_50%_42%,#FFFFFF_0%,#F6F2E8_74%,#ECE4D2_100%)] overflow-hidden flex items-center justify-center">
+                            <img
+                              src={prodForm.frontImage}
+                              alt={prodForm.name || 'Front preview'}
+                              className="h-full w-full object-contain p-2 mix-blend-multiply"
+                            />
+                            <span className="absolute bottom-1 left-1 rounded bg-[#09090B]/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#F4D57B]">
+                              Front
+                            </span>
+                          </div>
+                          {prodForm.backImage && (
+                            <div className="relative h-28 w-28 rounded-xl border border-[#D4AF37]/25 bg-[radial-gradient(circle_at_50%_42%,#FFFFFF_0%,#F6F2E8_74%,#ECE4D2_100%)] overflow-hidden flex items-center justify-center">
+                              <img
+                                src={prodForm.backImage}
+                                alt="Back preview"
+                                className="h-full w-full object-contain p-2 mix-blend-multiply"
+                              />
+                              <span className="absolute bottom-1 left-1 rounded bg-[#09090B]/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#CFC9BD]">
+                                Back
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="space-y-1.5 text-center sm:text-left">
+                          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#F4D57B]">
+                              Standard 2D Photo Display
+                            </p>
+                            <span
+                              data-testid="2d-mode-badge"
+                              className="rounded-md border border-[#D4AF37]/35 bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-[#CFC9BD]"
+                            >
+                              3D Disabled
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#CFC9BD] leading-relaxed">
+                            This product will appear as crisp 2D photos with hover-zoom and full-screen gallery view—no 3D packaging wrap applied.
+                          </p>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

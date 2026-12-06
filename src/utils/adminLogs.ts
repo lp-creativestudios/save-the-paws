@@ -2,7 +2,15 @@ import type { ClinicService } from '../data/clinicData';
 import type { StoreProduct } from '../data/storeData';
 import type { DiscountOffer } from './offers';
 
-export type AdminLogCategory = 'auth' | 'product' | 'offer' | 'coupon' | 'service' | 'system';
+export type AdminLogCategory =
+  | 'auth'
+  | 'product'
+  | 'offer'
+  | 'coupon'
+  | 'service'
+  | 'booking'
+  | 'order'
+  | 'system';
 
 export type AdminLogSeverity = 'info' | 'success' | 'warning' | 'danger';
 
@@ -31,6 +39,8 @@ const VALID_CATEGORIES = new Set<AdminLogCategory>([
   'offer',
   'coupon',
   'service',
+  'booking',
+  'order',
   'system',
 ]);
 
@@ -188,6 +198,11 @@ export function buildProductChangeSummary(
   const nextImages = after.images?.length || 1;
   if (prevImages !== nextImages || before.image !== after.image) {
     changes.push(`photos updated (${nextImages} total)`);
+  }
+  const prev3d = before.use3dMockup !== false;
+  const next3d = after.use3dMockup !== false;
+  if (prev3d !== next3d) {
+    changes.push(next3d ? 'enabled 3D mockup' : 'switched to 2D photo only');
   }
   if (
     (before.seoMetaTitle || '') !== (after.seoMetaTitle || '') ||

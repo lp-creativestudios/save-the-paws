@@ -28,10 +28,21 @@ test('isSafeImageUrl and sanitizeImageUrl block unsafe schemes and SVG data URIs
   assert.equal(isSafeImageUrl('//evil.example.com/img.png'), false);
   assert.equal(isSafeImageUrl(''), false);
 
-  const fallback = '/assets/products/dog-drools-focus-puppy.png';
+  const fallback = '/assets/products/dog-drools-focus-puppy.webp';
   assert.equal(sanitizeImageUrl('javascript:alert(1)', fallback), fallback);
   assert.equal(sanitizeImageUrl('https://images.unsplash.com/photo-123', fallback), fallback);
-  assert.equal(sanitizeImageUrl('/assets/aistudio/Grooming_73e02d94.png', fallback), '/assets/aistudio/Grooming_73e02d94.png');
+  assert.equal(
+    sanitizeImageUrl('/assets/aistudio/Grooming_73e02d94.png', fallback),
+    '/assets/aistudio/Grooming_73e02d94.webp'
+  );
+  assert.equal(
+    sanitizeImageUrl('/assets/products/cat-sheba-tuna-pouch.png', fallback),
+    '/assets/products/cat-sheba-tuna-pouch.webp'
+  );
+  assert.equal(
+    sanitizeImageUrl('/src/assets/images/founder_portrait_1795530985625.jpg', fallback),
+    '/assets/founder-portrait.webp'
+  );
 });
 
 test('sanitizeStoredProducts drops unsafe product image schemes', () => {

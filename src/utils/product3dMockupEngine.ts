@@ -1,13 +1,22 @@
 import * as THREE from 'three';
 import {
+  analyzePhotoPackagingShape,
   computeBorderEdgeRgb,
   computeDominantRgb,
   computeOpaqueContentBounds,
   computeOrbitAngle,
   hashStringToPhase,
+  sculptStandUpBagVertex,
   type MockupShape,
+  type MockupShapeInput,
   type RgbColor,
 } from './product3d';
+
+export interface DetectedMockupInfo {
+  shape: MockupShape;
+  detectedFromPhoto: boolean;
+  aspect: number;
+}
 
 interface MockupTexturePack {
   frontMap: THREE.CanvasTexture;
@@ -15,14 +24,24 @@ interface MockupTexturePack {
   sideColor: THREE.Color;
   crimpColor: THREE.Color;
   accentColor: THREE.Color;
+  capColor: THREE.Color | null;
   aspect: number;
+  detectedShape: MockupShape;
+  detectedFromPhoto: boolean;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  hasCustomBack: boolean;
 }
 
 export interface MockupRenderTarget {
   id: string;
   canvas: HTMLCanvasElement;
   imageSrc: string;
+  backImageSrc?: string;
   shape: MockupShape;
+  name?: string;
+  subCategory?: string;
   brand: string;
   unit: string;
   paused: boolean;
@@ -31,6 +50,7 @@ export interface MockupRenderTarget {
   orbitSpeed: number;
   phaseRad: number;
   onFrameRendered?: (angleDeg: number) => void;
+  onShapeDetected?: (info: DetectedMockupInfo) => void;
 }
 
 interface PackModelRig {
@@ -40,6 +60,7 @@ interface PackModelRig {
   bodyMaterial: THREE.MeshStandardMaterial;
   crimpMaterial: THREE.MeshStandardMaterial;
   trimMaterial: THREE.MeshStandardMaterial;
+  baseY: number;
 }
 
 interface PackagingMicroTextures {
@@ -527,16 +548,152 @@ function createBackPanelTexture(
   return tex;
 }
 
+function createUploadedFaceCanvas(
+  img: HTMLImageElement,
+  bounds: { x: number; y: number; width: number; height: number },
+  probeSize: number,
+  edgeRgb: RgbColor,
+  cropTopFrac = 0,
+  cropBottomFrac = 1,
+  addPackagingShading = true
+): HTMLCanvasElement {
+  const natW = img.naturalWidth || img.width || 640;
+  const natH = img.naturalHeight || img.height || 640;
+  const rawSx = (bounds.x / probeSize) * natW;
+  const rawSy = (bounds.y / probeSize) * natH;
+  const rawSw = Math.max(1, (bounds.width / probeSize) * natW);
+  const rawSh = Math.max(1, (bounds.height / probeSize) * natH);
+
+  const safeTop = Math.max(0, Math.min(0.48, cropTopFrac));
+  const safeBottom = Math.max(safeTop + 0.35, Math.min(1, cropBottomFrac));
+
+  const insetX = rawSw * 0.024;
+  const syStart = rawSy + rawSh * safeTop;
+  const syEnd = rawSy + rawSh * safeBottom;
+  const sliceH = Math.max(1, syEnd - syStart);
+  const insetY = sliceH * 0.02;
+
+  const sx = rawSx + insetX;
+  const sy = syStart + insetY;
+  const sw = Math.max(1, rawSw - insetX * 2);
+  const sh = Math.max(1, sliceH - insetY * 2);
+
+  const faceCanvas = document.createElement('canvas');
+  faceCanvas.width = 640;
+  faceCanvas.height = 800;
+  const fCtx = faceCanvas.getContext('2d');
+
+  if (fCtx) {
+    fCtx.fillStyle = rgbToHexCss(edgeRgb);
+    fCtx.fillRect(0, 0, faceCanvas.width, faceCanvas.height);
+
+    fCtx.imageSmoothingEnabled = true;
+    fCtx.imageSmoothingQuality = 'high';
+    fCtx.drawImage(img, sx, sy, sw, sh, 0, 0, faceCanvas.width, faceCanvas.height);
+
+    if (addPackagingShading) {
+      const edgeGrad = fCtx.createLinearGradient(0, 0, faceCanvas.width, 0);
+      edgeGrad.addColorStop(0, 'rgba(0,0,0,0.12)');
+      edgeGrad.addColorStop(0.045, 'rgba(0,0,0,0.015)');
+      edgeGrad.addColorStop(0.24, 'rgba(255,255,255,0.035)');
+      edgeGrad.addColorStop(0.76, 'rgba(0,0,0,0)');
+      edgeGrad.addColorStop(0.955, 'rgba(0,0,0,0.02)');
+      edgeGrad.addColorStop(1, 'rgba(0,0,0,0.12)');
+      fCtx.fillStyle = edgeGrad;
+      fCtx.fillRect(0, 0, faceCanvas.width, faceCanvas.height);
+
+      const vertGrad = fCtx.createLinearGradient(0, 0, 0, faceCanvas.height);
+      vertGrad.addColorStop(0, 'rgba(255,255,255,0.06)');
+      vertGrad.addColorStop(0.065, 'rgba(0,0,0,0.05)');
+      vertGrad.addColorStop(0.088, 'rgba(255,255,255,0.07)');
+      vertGrad.addColorStop(0.115, 'rgba(0,0,0,0)');
+      vertGrad.addColorStop(0.94, 'rgba(0,0,0,0)');
+      vertGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
+      fCtx.fillStyle = vertGrad;
+      fCtx.fillRect(0, 0, faceCanvas.width, faceCanvas.height);
+    }
+  }
+
+  return faceCanvas;
+}
+
+function createUploadedBackTexture(
+  img: HTMLImageElement,
+  fallbackEdgeRgb: RgbColor,
+  shape: MockupShape,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const probeSize = 180;
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = probeSize;
+  probeCanvas.height = probeSize;
+  const pCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+
+  let bounds = { x: 0, y: 0, width: probeSize, height: probeSize };
+  let edgeRgb = fallbackEdgeRgb;
+  let bodyStartFrac = 0;
+  let bodyEndFrac = 1;
+
+  if (pCtx) {
+    pCtx.fillStyle = '#FFFFFF';
+    pCtx.fillRect(0, 0, probeSize, probeSize);
+    pCtx.drawImage(img, 0, 0, probeSize, probeSize);
+    try {
+      const imgData = pCtx.getImageData(0, 0, probeSize, probeSize);
+      bounds = computeOpaqueContentBounds(imgData.data, probeSize, probeSize);
+      edgeRgb = computeBorderEdgeRgb(imgData.data, probeSize, probeSize, bounds);
+      if (shape === 'bottle' || shape === 'dropper' || shape === 'jar') {
+        const backAnalysis = analyzePhotoPackagingShape(
+          imgData.data,
+          probeSize,
+          probeSize,
+          bounds
+        );
+        if (backAnalysis.detectedFromPhoto) {
+          bodyStartFrac = backAnalysis.bodyStartFrac;
+          bodyEndFrac = backAnalysis.bodyEndFrac;
+        }
+      }
+    } catch {
+      // Cross-origin tainted canvas fallback
+    }
+  }
+
+  const isCylinder = shape === 'bottle' || shape === 'dropper' || shape === 'jar';
+  const backCanvas = createUploadedFaceCanvas(
+    img,
+    bounds,
+    probeSize,
+    edgeRgb,
+    isCylinder ? bodyStartFrac : 0,
+    isCylinder ? bodyEndFrac : 1,
+    !isCylinder
+  );
+
+  const tex = new THREE.CanvasTexture(backCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createFrontArtworkTexture(
   img: HTMLImageElement,
+  fallbackInput: MockupShapeInput,
   maxAnisotropy: number
 ): {
   frontMap: THREE.CanvasTexture;
   edgeRgb: RgbColor;
   accentRgb: RgbColor;
+  capRgb: RgbColor | null;
   aspect: number;
+  detectedShape: MockupShape;
+  detectedFromPhoto: boolean;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
 } {
-  // Step 1: Analyze image pixels on a probe canvas to crop white/transparent studio margins
+  // Step 1: Analyze image pixels on a probe canvas to crop studio margins AND detect 3D packaging shape + size
   const probeSize = 180;
   const probeCanvas = document.createElement('canvas');
   probeCanvas.width = probeSize;
@@ -546,6 +703,14 @@ function createFrontArtworkTexture(
   let bounds = { x: 0, y: 0, width: probeSize, height: probeSize };
   let edgeRgb: RgbColor = { r: 34, g: 32, b: 30 };
   let accentRgb: RgbColor = { r: 196, g: 152, b: 58 };
+  let capRgb: RgbColor | null = null;
+  let detectedShape: MockupShape = 'bag';
+  let detectedFromPhoto = false;
+  let scaleX = 1;
+  let scaleY = 1;
+  let scaleZ = 1;
+  let bodyStartFrac = 0;
+  let bodyEndFrac = 1;
 
   if (pCtx) {
     pCtx.fillStyle = '#FFFFFF';
@@ -556,60 +721,62 @@ function createFrontArtworkTexture(
       bounds = computeOpaqueContentBounds(imgData.data, probeSize, probeSize);
       edgeRgb = computeBorderEdgeRgb(imgData.data, probeSize, probeSize, bounds);
       accentRgb = computeDominantRgb(imgData.data, probeSize, probeSize);
+      const analysis = analyzePhotoPackagingShape(
+        imgData.data,
+        probeSize,
+        probeSize,
+        bounds,
+        fallbackInput
+      );
+      detectedShape = analysis.shape;
+      detectedFromPhoto = analysis.detectedFromPhoto;
+      scaleX = analysis.scaleX;
+      scaleY = analysis.scaleY;
+      scaleZ = analysis.scaleZ;
+      bodyStartFrac = analysis.bodyStartFrac;
+      bodyEndFrac = analysis.bodyEndFrac;
+      capRgb = analysis.capRgb;
     } catch {
       // Cross-origin tainted canvas fallback
     }
   }
 
-  // Step 2: Render crisp 640x800 high-resolution front print canvas with physical seam shading
   const natW = img.naturalWidth || img.width || 640;
   const natH = img.naturalHeight || img.height || 640;
-  const sx = (bounds.x / probeSize) * natW;
-  const sy = (bounds.y / probeSize) * natH;
-  const sw = Math.max(1, (bounds.width / probeSize) * natW);
-  const sh = Math.max(1, (bounds.height / probeSize) * natH);
-  const croppedAspect = Math.min(1.25, Math.max(0.56, sw / sh));
+  const rawSw = Math.max(1, (bounds.width / probeSize) * natW);
+  const rawSh = Math.max(1, (bounds.height / probeSize) * natH);
+  const croppedAspect = Math.min(1.4, Math.max(0.32, rawSw / rawSh));
 
-  const frontCanvas = document.createElement('canvas');
-  frontCanvas.width = 640;
-  frontCanvas.height = 800;
-  const fCtx = frontCanvas.getContext('2d');
+  const isCylinder =
+    detectedShape === 'bottle' || detectedShape === 'dropper' || detectedShape === 'jar';
 
-  if (fCtx) {
-    fCtx.fillStyle = rgbToHexCss(edgeRgb);
-    fCtx.fillRect(0, 0, frontCanvas.width, frontCanvas.height);
-
-    fCtx.imageSmoothingEnabled = true;
-    fCtx.imageSmoothingQuality = 'high';
-    fCtx.drawImage(img, sx, sy, sw, sh, 0, 0, frontCanvas.width, frontCanvas.height);
-
-    // Physical wraparound corner AO (left/right vertical weld crease)
-    const edgeGrad = fCtx.createLinearGradient(0, 0, frontCanvas.width, 0);
-    edgeGrad.addColorStop(0, 'rgba(0,0,0,0.22)');
-    edgeGrad.addColorStop(0.055, 'rgba(0,0,0,0.03)');
-    edgeGrad.addColorStop(0.28, 'rgba(255,255,255,0.04)');
-    edgeGrad.addColorStop(0.72, 'rgba(0,0,0,0)');
-    edgeGrad.addColorStop(0.945, 'rgba(0,0,0,0.04)');
-    edgeGrad.addColorStop(1, 'rgba(0,0,0,0.22)');
-    fCtx.fillStyle = edgeGrad;
-    fCtx.fillRect(0, 0, frontCanvas.width, frontCanvas.height);
-
-    // Top heat-seal crimp shadow & bottom standing-fold shadow
-    const vertGrad = fCtx.createLinearGradient(0, 0, 0, frontCanvas.height);
-    vertGrad.addColorStop(0, 'rgba(0,0,0,0.20)');
-    vertGrad.addColorStop(0.045, 'rgba(0,0,0,0)');
-    vertGrad.addColorStop(0.93, 'rgba(0,0,0,0)');
-    vertGrad.addColorStop(1, 'rgba(0,0,0,0.24)');
-    fCtx.fillStyle = vertGrad;
-    fCtx.fillRect(0, 0, frontCanvas.width, frontCanvas.height);
-  }
+  const frontCanvas = createUploadedFaceCanvas(
+    img,
+    bounds,
+    probeSize,
+    edgeRgb,
+    isCylinder && detectedFromPhoto ? bodyStartFrac : 0,
+    isCylinder && detectedFromPhoto ? bodyEndFrac : 1,
+    !isCylinder
+  );
 
   const frontMap = new THREE.CanvasTexture(frontCanvas);
   frontMap.colorSpace = THREE.SRGBColorSpace;
   frontMap.anisotropy = maxAnisotropy;
   frontMap.needsUpdate = true;
 
-  return { frontMap, edgeRgb, accentRgb, aspect: croppedAspect };
+  return {
+    frontMap,
+    edgeRgb,
+    accentRgb,
+    capRgb,
+    aspect: croppedAspect,
+    detectedShape,
+    detectedFromPhoto,
+    scaleX,
+    scaleY,
+    scaleZ,
+  };
 }
 
 /**
@@ -737,128 +904,96 @@ function buildCompositePackagingRig(
   });
 
   if (shape === 'bag') {
+    // Glossy-satin flexible printed laminate sheen (realistic soft vertical studio speculars)
+    frontMaterial.roughness = 0.28;
+    frontMaterial.metalness = 0.04;
+    if (frontMaterial instanceof THREE.MeshPhysicalMaterial) {
+      frontMaterial.clearcoat = 0.46;
+      frontMaterial.clearcoatRoughness = 0.22;
+    }
+    frontMaterial.envMapIntensity = 1.32;
+
+    backMaterial.roughness = 0.32;
+    backMaterial.metalness = 0.04;
+    if (backMaterial instanceof THREE.MeshPhysicalMaterial) {
+      backMaterial.clearcoat = 0.36;
+      backMaterial.clearcoatRoughness = 0.28;
+    }
+
+    bodyMaterial.roughness = 0.34;
+    bodyMaterial.metalness = 0.05;
+    if (bodyMaterial instanceof THREE.MeshPhysicalMaterial) {
+      bodyMaterial.clearcoat = 0.38;
+      bodyMaterial.clearcoatRoughness = 0.26;
+    }
+    bodyMaterial.envMapIntensity = 1.28;
+
     // Laminate film micro-ripples on front, back & gussets (full maps on GPU, lean on SwiftShader)
     if (!isSoftwareGl) {
       frontMaterial.normalMap = micro.laminateNormalMap;
-      frontMaterial.normalScale = new THREE.Vector2(0.28, 0.28);
+      frontMaterial.normalScale = new THREE.Vector2(0.22, 0.22);
       frontMaterial.roughnessMap = micro.laminateRoughnessMap;
 
       backMaterial.normalMap = micro.laminateNormalMap;
-      backMaterial.normalScale = new THREE.Vector2(0.26, 0.26);
+      backMaterial.normalScale = new THREE.Vector2(0.22, 0.22);
       backMaterial.roughnessMap = micro.laminateRoughnessMap;
 
       bodyMaterial.normalMap = micro.laminateNormalMap;
-      bodyMaterial.normalScale = new THREE.Vector2(0.32, 0.32);
+      bodyMaterial.normalScale = new THREE.Vector2(0.26, 0.26);
       bodyMaterial.roughnessMap = micro.laminateRoughnessMap;
     }
 
-    // 1. Stand-up kibble bag with REAL inward V-fold side gussets
+    // 1. Unified organic sculpted stand-up pet food pouch (exact 0.738 proportion, pinched top seal,
+    // subtle horizontal zipper ridge, softly bowed filled lower hips, rounded pillowed front/back,
+    // watertight inward V-fold side gussets, and softly rounded standing base)
     const bodyW = 1.24;
-    const bodyH = 1.64;
-    const bodyD = 0.48;
-    const bodyGeo = new THREE.BoxGeometry(
-      bodyW,
-      bodyH,
-      bodyD,
-      isSoftwareGl ? 10 : 20,
-      isSoftwareGl ? 12 : 24,
-      isSoftwareGl ? 6 : 10
-    );
+    const bodyH = 1.68;
+    const bodyD = 0.56;
+    const bodyGeo = new THREE.BoxGeometry(bodyW, bodyH, bodyD, 22, 30, 10);
     const pos = bodyGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const nx = x / (bodyW * 0.5); // -1..+1
-      const ny = y / (bodyH * 0.5); // -1..+1
-      const nz = z / (bodyD * 0.5); // -1..+1
-
-      // Pinched sealed top + plump stuffed lower-middle belly
-      const topPinch = 1 - Math.pow(Math.max(0, (ny + 0.1) / 1.1), 1.35) * 0.74;
-      const bellyCurve = Math.exp(-Math.pow((ny + 0.22) / 0.68, 2));
-      const pillow = 1 + (1 - nx * nx) * bellyCurve * 0.24;
-
-      // Subtle standing foot flare at base
-      const baseFlare = ny < -0.75 ? 1 + (-0.75 - ny) * 0.14 : 1;
-
-      // Inward V-fold accordion gusset indentation along left/right side faces
-      const onSideFace = Math.abs(nx) > 0.92;
-      const centerZFactor = Math.max(0, 1 - Math.abs(nz));
-      const gussetIndent = onSideFace
-        ? centerZFactor * 0.145 * (1 - Math.max(0, ny) * 0.42)
-        : 0;
-
-      // Softly round sharp vertical bag corners
-      const cornerSoft = 1 - Math.pow(Math.abs(nx) * Math.abs(nz), 3) * 0.045;
-
-      const taperX = 1 - Math.max(0, ny) * 0.038;
-      const nextX = (x * taperX * baseFlare * cornerSoft) - Math.sign(x) * gussetIndent;
-      const nextZ = z * topPinch * pillow * cornerSoft;
-
-      pos.setXYZ(i, nextX, y, nextZ);
+      const nx = pos.getX(i) / (bodyW * 0.5);
+      const ny = pos.getY(i) / (bodyH * 0.5);
+      const nz = pos.getZ(i) / (bodyD * 0.5);
+      const sculpted = sculptStandUpBagVertex(nx, ny, nz, bodyW, bodyH, bodyD);
+      pos.setXYZ(i, sculpted.x, sculpted.y, sculpted.z);
     }
     bodyGeo.computeVertexNormals();
 
+    // Seamless continuous printed laminate across top edge & side gussets (no artificial metal bar)
     const bodyMesh = new THREE.Mesh(bodyGeo, [
       bodyMaterial,
       bodyMaterial,
-      crimpMaterial,
+      bodyMaterial,
       bodyMaterial,
       frontMaterial,
       backMaterial,
     ]);
-    bodyMesh.position.y = bodyH * 0.5 + 0.02;
+    bodyMesh.position.y = bodyH * 0.5;
     group.add(bodyMesh);
 
-    // 2. Corrugated heat-seal top header bar
-    const crimpGeo = new THREE.BoxGeometry(bodyW * 0.962, 0.135, 0.036, 12, 2, 1);
-    const crimpMesh = new THREE.Mesh(crimpGeo, crimpMaterial);
-    crimpMesh.position.y = bodyH + 0.082;
-    group.add(crimpMesh);
-
-    // 3. Stamped left & right tear-notch dark micro-indents on top seal
+    // 2. Micro-recessed left & right easy-open tear notches tucked flush inside the wafer-thin top seal edge
     const notchMat = new THREE.MeshStandardMaterial({
       color: 0x09090b,
       roughness: 0.9,
       metalness: 0.0,
     });
-    const notchGeo = new THREE.BoxGeometry(0.032, 0.018, 0.042);
+    const notchGeo = new THREE.BoxGeometry(0.018, 0.008, 0.032);
+    const notchY = bodyH * 0.935;
+    const notchX = bodyW * 0.449;
     const leftNotch = new THREE.Mesh(notchGeo, notchMat);
-    leftNotch.position.set(-bodyW * 0.475, bodyH + 0.048, 0);
-    leftNotch.rotation.z = 0.35;
+    leftNotch.position.set(-notchX, notchY, 0);
+    leftNotch.rotation.z = 0.28;
     const rightNotch = new THREE.Mesh(notchGeo, notchMat);
-    rightNotch.position.set(bodyW * 0.475, bodyH + 0.048, 0);
-    rightNotch.rotation.z = -0.35;
+    rightNotch.position.set(notchX, notchY, 0);
+    rightNotch.rotation.z = -0.28;
     group.add(leftNotch, rightNotch);
 
-    // 4. Twin press-to-close glossy zip-lock freshness ridges
-    const zipGeo = new THREE.BoxGeometry(bodyW * 0.92, 0.016, 0.088);
-    const zipUpper = new THREE.Mesh(zipGeo, crimpMaterial);
-    zipUpper.position.y = bodyH - 0.008;
-    const zipLower = new THREE.Mesh(zipGeo, crimpMaterial);
-    zipLower.position.y = bodyH - 0.042;
-    group.add(zipUpper, zipLower);
-
-    // 5. Four slender vertical corner weld beads
-    const weldGeo = new THREE.CylinderGeometry(0.011, 0.014, bodyH * 0.97, 8);
-    const weldOffsets: [number, number][] = [
-      [-bodyW * 0.482, bodyD * 0.24],
-      [bodyW * 0.482, bodyD * 0.24],
-      [-bodyW * 0.482, -bodyD * 0.24],
-      [bodyW * 0.482, -bodyD * 0.24],
-    ];
-    weldOffsets.forEach(([wx, wz]) => {
-      const weld = new THREE.Mesh(weldGeo, bodyMaterial);
-      weld.position.set(wx, bodyH * 0.5 + 0.015, wz);
-      weld.rotation.z = wx < 0 ? -0.022 : 0.022;
-      group.add(weld);
-    });
-
-    // 6. Grounded double-fold bottom standing rim
-    const baseGeo = new THREE.BoxGeometry(bodyW * 1.008, 0.038, bodyD * 0.92);
-    const baseMesh = new THREE.Mesh(baseGeo, bodyMaterial);
-    baseMesh.position.y = 0.022;
-    group.add(baseMesh);
+    // 3. Delicate pressed top heat-seal micro-seam lip along the very top crest
+    const topCrestGeo = new THREE.BoxGeometry(bodyW * 0.916, 0.012, 0.028);
+    const topCrest = new THREE.Mesh(topCrestGeo, bodyMaterial);
+    topCrest.position.y = bodyH - 0.004;
+    group.add(topCrest);
   } else if (shape === 'pouch') {
     // High-sheen metallic retort foil wet-food pouch
     frontMaterial.roughness = 0.19;
@@ -1067,6 +1202,222 @@ function buildCompositePackagingRig(
     spout.position.set(0, 1.835, 0.12);
     spout.rotation.x = 0.18;
     group.add(spout);
+  } else if (shape === 'dropper') {
+    // Apothecary glass/PET dropper bottle with wraparound front & back labels,
+    // metallic ribbed screw collar, and soft-touch matte rubber squeeze pipette bulb
+    bodyMaterial.roughness = 0.10;
+    bodyMaterial.metalness = 0.06;
+    if (bodyMaterial instanceof THREE.MeshPhysicalMaterial) {
+      bodyMaterial.clearcoat = 1.0;
+      bodyMaterial.clearcoatRoughness = 0.04;
+    }
+    bodyMaterial.envMapIntensity = 1.7;
+
+    frontMaterial.roughness = 0.40;
+    frontMaterial.metalness = 0.02;
+    if (frontMaterial instanceof THREE.MeshPhysicalMaterial) {
+      frontMaterial.clearcoat = 0.16;
+      frontMaterial.clearcoatRoughness = 0.45;
+    }
+
+    backMaterial.roughness = 0.42;
+    backMaterial.metalness = 0.02;
+    if (backMaterial instanceof THREE.MeshPhysicalMaterial) {
+      backMaterial.clearcoat = 0.14;
+      backMaterial.clearcoatRoughness = 0.48;
+    }
+
+    // Soft-touch matte elastomer rubber squeeze bulb (contrasts sharply against glossy glass & collar)
+    crimpMaterial.normalMap = null;
+    crimpMaterial.roughness = 0.68;
+    crimpMaterial.metalness = 0.02;
+    if (crimpMaterial instanceof THREE.MeshPhysicalMaterial) {
+      crimpMaterial.clearcoat = 0.08;
+      crimpMaterial.clearcoatRoughness = 0.72;
+    }
+
+    // Ribbed metallic/satin dropper collar
+    trimMaterial.normalMap = micro.ribbedCapNormalMap;
+    trimMaterial.normalScale = new THREE.Vector2(1.4, 1.4);
+    trimMaterial.roughness = 0.24;
+    trimMaterial.metalness = 0.48;
+
+    const latheSegs = isSoftwareGl ? 24 : 40;
+    const labelSegs = isSoftwareGl ? 22 : 36;
+
+    // 1. Sleek Boston-round apothecary bottle body
+    const bodyPts = [
+      new THREE.Vector2(0.0, 0.02),
+      new THREE.Vector2(0.30, 0.02),
+      new THREE.Vector2(0.38, 0.0),
+      new THREE.Vector2(0.42, 0.045),
+      new THREE.Vector2(0.432, 0.12),
+      new THREE.Vector2(0.432, 1.04),
+      new THREE.Vector2(0.415, 1.14),
+      new THREE.Vector2(0.355, 1.24),
+      new THREE.Vector2(0.245, 1.32),
+      new THREE.Vector2(0.185, 1.36),
+      new THREE.Vector2(0.185, 1.44),
+    ];
+    const dropperGeo = new THREE.LatheGeometry(bodyPts, latheSegs);
+    const dropperBody = new THREE.Mesh(dropperGeo, bodyMaterial);
+    dropperBody.position.y = 0.01;
+    group.add(dropperBody);
+
+    // 2. Wraparound satin front & back labels
+    const frontLabelGeo = new THREE.CylinderGeometry(
+      0.438,
+      0.438,
+      0.86,
+      labelSegs,
+      1,
+      true,
+      -Math.PI * 0.44,
+      Math.PI * 0.88
+    );
+    const frontLabel = new THREE.Mesh(frontLabelGeo, frontMaterial);
+    frontLabel.position.y = 0.58;
+    group.add(frontLabel);
+
+    const backLabelGeo = new THREE.CylinderGeometry(
+      0.436,
+      0.436,
+      0.86,
+      labelSegs,
+      1,
+      true,
+      Math.PI * 0.56,
+      Math.PI * 0.88
+    );
+    const backLabel = new THREE.Mesh(backLabelGeo, backMaterial);
+    backLabel.position.y = 0.58;
+    group.add(backLabel);
+
+    // 3. Ribbed screw-on dropper collar
+    const collarGeo = new THREE.CylinderGeometry(0.212, 0.218, 0.175, labelSegs);
+    const collar = new THREE.Mesh(collarGeo, trimMaterial);
+    collar.position.y = 1.495;
+    group.add(collar);
+
+    // 4. Stepped upper collar retaining ring
+    const ringGeo = new THREE.CylinderGeometry(0.165, 0.208, 0.042, labelSegs);
+    const ring = new THREE.Mesh(ringGeo, trimMaterial);
+    ring.position.y = 1.602;
+    group.add(ring);
+
+    // 5. Tapered rubber squeeze pipette bulb (LatheGeometry with smooth rounded dome)
+    const bulbPts = [
+      new THREE.Vector2(0.138, 0.0),
+      new THREE.Vector2(0.128, 0.07),
+      new THREE.Vector2(0.118, 0.18),
+      new THREE.Vector2(0.106, 0.28),
+      new THREE.Vector2(0.088, 0.345),
+      new THREE.Vector2(0.056, 0.382),
+      new THREE.Vector2(0.0, 0.396),
+    ];
+    const bulbGeo = new THREE.LatheGeometry(bulbPts, latheSegs);
+    const bulbMesh = new THREE.Mesh(bulbGeo, crimpMaterial);
+    bulbMesh.position.y = 1.615;
+    group.add(bulbMesh);
+  } else if (shape === 'jar') {
+    // Wide-mouth cylindrical supplement tub / treat jar / balm tin with ribbed screw lid
+    bodyMaterial.roughness = 0.20;
+    bodyMaterial.metalness = 0.04;
+    if (bodyMaterial instanceof THREE.MeshPhysicalMaterial) {
+      bodyMaterial.clearcoat = 0.85;
+      bodyMaterial.clearcoatRoughness = 0.10;
+    }
+    bodyMaterial.envMapIntensity = 1.45;
+
+    frontMaterial.roughness = 0.42;
+    frontMaterial.metalness = 0.02;
+    if (frontMaterial instanceof THREE.MeshPhysicalMaterial) {
+      frontMaterial.clearcoat = 0.16;
+      frontMaterial.clearcoatRoughness = 0.46;
+    }
+
+    backMaterial.roughness = 0.44;
+    backMaterial.metalness = 0.02;
+    if (backMaterial instanceof THREE.MeshPhysicalMaterial) {
+      backMaterial.clearcoat = 0.14;
+      backMaterial.clearcoatRoughness = 0.50;
+    }
+
+    crimpMaterial.normalMap = micro.ribbedCapNormalMap;
+    crimpMaterial.normalScale = new THREE.Vector2(1.25, 1.25);
+    crimpMaterial.roughness = 0.26;
+    crimpMaterial.metalness = 0.10;
+    if (crimpMaterial instanceof THREE.MeshPhysicalMaterial) {
+      crimpMaterial.clearcoat = 0.68;
+      crimpMaterial.clearcoatRoughness = 0.20;
+    }
+
+    const latheSegs = isSoftwareGl ? 24 : 40;
+    const labelSegs = isSoftwareGl ? 24 : 36;
+
+    // 1. Sturdy cylindrical jar body with rounded bottom heel & shoulder recess
+    const jarPts = [
+      new THREE.Vector2(0.0, 0.02),
+      new THREE.Vector2(0.56, 0.02),
+      new THREE.Vector2(0.64, 0.0),
+      new THREE.Vector2(0.675, 0.05),
+      new THREE.Vector2(0.682, 0.14),
+      new THREE.Vector2(0.682, 1.12),
+      new THREE.Vector2(0.665, 1.19),
+      new THREE.Vector2(0.615, 1.24),
+      new THREE.Vector2(0.615, 1.29),
+    ];
+    const jarGeo = new THREE.LatheGeometry(jarPts, latheSegs);
+    const jarBody = new THREE.Mesh(jarGeo, bodyMaterial);
+    jarBody.position.y = 0.01;
+    group.add(jarBody);
+
+    // 2. Wraparound satin front & back labels
+    const frontLabelGeo = new THREE.CylinderGeometry(
+      0.688,
+      0.688,
+      0.92,
+      labelSegs,
+      1,
+      true,
+      -Math.PI * 0.45,
+      Math.PI * 0.90
+    );
+    const frontLabel = new THREE.Mesh(frontLabelGeo, frontMaterial);
+    frontLabel.position.y = 0.64;
+    group.add(frontLabel);
+
+    const backLabelGeo = new THREE.CylinderGeometry(
+      0.686,
+      0.686,
+      0.92,
+      labelSegs,
+      1,
+      true,
+      Math.PI * 0.55,
+      Math.PI * 0.90
+    );
+    const backLabel = new THREE.Mesh(backLabelGeo, backMaterial);
+    backLabel.position.y = 0.64;
+    group.add(backLabel);
+
+    // 3. Metallic tamper-evident neck band
+    const bandGeo = new THREE.CylinderGeometry(0.655, 0.662, 0.055, labelSegs);
+    const band = new THREE.Mesh(bandGeo, trimMaterial);
+    band.position.y = 1.26;
+    group.add(band);
+
+    // 4. Wide ribbed screw-on lid
+    const lidGeo = new THREE.CylinderGeometry(0.692, 0.70, 0.22, labelSegs, 1, false);
+    const lid = new THREE.Mesh(lidGeo, crimpMaterial);
+    lid.position.y = 1.39;
+    group.add(lid);
+
+    // 5. Beveled top lid rim crown
+    const lidCrownGeo = new THREE.CylinderGeometry(0.645, 0.692, 0.038, labelSegs);
+    const lidCrown = new THREE.Mesh(lidCrownGeo, trimMaterial);
+    lidCrown.position.y = 1.515;
+    group.add(lidCrown);
   } else {
     // 'box': Smoothly chamfered commercial retail carton with coated paperboard grain
     if (!isSoftwareGl) {
@@ -1170,9 +1521,10 @@ function buildCompositePackagingRig(
   }
 
   // Center vertically inside studio camera view with generous headroom above crimps/caps
-  group.position.y = -0.88;
+  const baseY = shape === 'dropper' ? -0.96 : shape === 'jar' ? -0.76 : -0.88;
+  group.position.y = baseY;
 
-  return { group, frontMaterial, backMaterial, bodyMaterial, crimpMaterial, trimMaterial };
+  return { group, frontMaterial, backMaterial, bodyMaterial, crimpMaterial, trimMaterial, baseY };
 }
 
 class Product3DMockupEngine {
@@ -1259,9 +1611,9 @@ class Product3DMockupEngine {
       camera.position.set(0, 0.18, 4.46);
       camera.lookAt(0, 0.04, 0);
 
-      // Shared procedural micro-detail maps & 4 sculpted packaging rigs
+      // Shared procedural micro-detail maps & 6 sculpted packaging rigs
       const microTextures = getPackagingMicroTextures();
-      const shapes: MockupShape[] = ['bag', 'pouch', 'bottle', 'box'];
+      const shapes: MockupShape[] = ['bag', 'pouch', 'bottle', 'dropper', 'jar', 'box'];
       for (const s of shapes) {
         const rig = buildCompositePackagingRig(s, microTextures, this.isSoftwareGl);
         rig.group.visible = false;
@@ -1284,9 +1636,14 @@ class Product3DMockupEngine {
     }
   }
 
-  private ensureTextureLoaded(imageSrc: string, brand: string, unit: string) {
+  private getTargetCacheKey(target: Pick<MockupRenderTarget, 'imageSrc' | 'backImageSrc' | 'brand' | 'unit' | 'shape' | 'subCategory'>): string {
+    return `${target.imageSrc}::${target.backImageSrc || ''}::${target.brand}::${target.unit}::${target.shape}::${target.subCategory || ''}`;
+  }
+
+  private ensureTextureLoaded(target: MockupRenderTarget) {
+    const { imageSrc, backImageSrc, brand, unit, name, subCategory } = target;
     if (!imageSrc) return;
-    const cacheKey = `${imageSrc}::${brand}::${unit}`;
+    const cacheKey = this.getTargetCacheKey(target);
     if (this.textureCache.has(cacheKey) || this.loadingUrls.has(cacheKey)) return;
 
     this.loadingUrls.add(cacheKey);
@@ -1298,11 +1655,23 @@ class Product3DMockupEngine {
     img.onload = () => {
       this.loadingUrls.delete(cacheKey);
       try {
-        const { frontMap, edgeRgb, accentRgb, aspect } = createFrontArtworkTexture(
+        const {
+          frontMap,
+          edgeRgb,
+          accentRgb,
+          capRgb,
+          aspect,
+          detectedShape,
+          detectedFromPhoto,
+          scaleX,
+          scaleY,
+          scaleZ,
+        } = createFrontArtworkTexture(
           img,
+          { name, unit, subCategory },
           this.maxAnisotropy
         );
-        const backMap = createBackPanelTexture(
+        const generatedBackMap = createBackPanelTexture(
           edgeRgb,
           accentRgb,
           brand,
@@ -1324,15 +1693,59 @@ class Product3DMockupEngine {
           accentRgb.g / 255,
           accentRgb.b / 255
         ).lerp(new THREE.Color(0xdcc796), 0.42);
+        const capColor = capRgb
+          ? new THREE.Color(capRgb.r / 255, capRgb.g / 255, capRgb.b / 255)
+          : null;
 
-        this.textureCache.set(cacheKey, {
+        const pack: MockupTexturePack = {
           frontMap,
-          backMap,
+          backMap: generatedBackMap,
           sideColor,
           crimpColor,
           accentColor,
+          capColor,
           aspect,
-        });
+          detectedShape,
+          detectedFromPhoto,
+          scaleX,
+          scaleY,
+          scaleZ,
+          hasCustomBack: false,
+        };
+        this.textureCache.set(cacheKey, pack);
+
+        // If admin uploaded a dedicated back image, load and wrap it cleanly onto the 3D back face
+        if (backImageSrc && backImageSrc !== imageSrc) {
+          const backImg = new Image();
+          if (!backImageSrc.startsWith('data:') && !backImageSrc.startsWith('blob:')) {
+            backImg.crossOrigin = 'anonymous';
+          }
+          backImg.referrerPolicy = 'no-referrer';
+          backImg.onload = () => {
+            try {
+              const uploadedBackMap = createUploadedBackTexture(
+                backImg,
+                edgeRgb,
+                detectedShape,
+                this.maxAnisotropy
+              );
+              const existingPack = this.textureCache.get(cacheKey);
+              if (existingPack) {
+                const oldBack = existingPack.backMap;
+                existingPack.backMap = uploadedBackMap;
+                existingPack.hasCustomBack = true;
+                if (oldBack && oldBack !== uploadedBackMap) {
+                  oldBack.dispose();
+                }
+              } else {
+                uploadedBackMap.dispose();
+              }
+            } catch {
+              // Keep generated fallback back texture
+            }
+          };
+          backImg.src = backImageSrc;
+        }
       } catch {
         // Ignore decode issues gracefully
       }
@@ -1355,8 +1768,15 @@ class Product3DMockupEngine {
     const existing = this.targets.get(id);
     if (!existing) return;
     Object.assign(existing, patch);
-    if (patch.imageSrc || patch.brand || patch.unit) {
-      this.ensureTextureLoaded(existing.imageSrc, existing.brand, existing.unit);
+    if (
+      patch.imageSrc !== undefined ||
+      patch.backImageSrc !== undefined ||
+      patch.brand !== undefined ||
+      patch.unit !== undefined ||
+      patch.shape !== undefined ||
+      patch.subCategory !== undefined
+    ) {
+      this.ensureTextureLoaded(existing);
     }
   }
 
@@ -1454,9 +1874,9 @@ class Product3DMockupEngine {
         continue;
       }
 
-      const cacheKey = `${target.imageSrc}::${target.brand}::${target.unit}`;
+      const cacheKey = this.getTargetCacheKey(target);
       if (!this.textureCache.has(cacheKey)) {
-        this.ensureTextureLoaded(target.imageSrc, target.brand, target.unit);
+        this.ensureTextureLoaded(target);
         continue;
       }
 
@@ -1489,7 +1909,7 @@ class Product3DMockupEngine {
 
     for (const { target, rect } of renderList) {
       const destCanvas = target.canvas;
-      const cacheKey = `${target.imageSrc}::${target.brand}::${target.unit}`;
+      const cacheKey = this.getTargetCacheKey(target);
       const texPack = this.textureCache.get(cacheKey);
       if (!texPack) continue;
 
@@ -1518,12 +1938,14 @@ class Product3DMockupEngine {
         camera.updateProjectionMatrix();
       }
 
-      // Show only the matching 3D packaging rig
+      const resolvedShape = texPack.detectedShape || target.shape;
+
+      // Show only the matching auto-detected 3D packaging rig
       for (const [shapeKey, rig] of Object.entries(this.rigs)) {
-        if (rig) rig.group.visible = shapeKey === target.shape;
+        if (rig) rig.group.visible = shapeKey === resolvedShape;
       }
 
-      const activeRig = this.rigs[target.shape];
+      const activeRig = this.rigs[resolvedShape];
       if (!activeRig) continue;
 
       activeRig.frontMaterial.map = texPack.frontMap;
@@ -1531,8 +1953,18 @@ class Product3DMockupEngine {
       activeRig.backMaterial.map = texPack.backMap;
       activeRig.backMaterial.needsUpdate = false;
       activeRig.bodyMaterial.color.copy(texPack.sideColor);
-      activeRig.crimpMaterial.color.copy(texPack.crimpColor);
+      if (
+        (resolvedShape === 'bottle' || resolvedShape === 'dropper' || resolvedShape === 'jar') &&
+        texPack.capColor
+      ) {
+        activeRig.crimpMaterial.color.copy(texPack.capColor);
+      } else {
+        activeRig.crimpMaterial.color.copy(texPack.crimpColor);
+      }
       activeRig.trimMaterial.color.copy(texPack.accentColor);
+
+      // Apply photo-detected proportional size scaling
+      activeRig.group.scale.set(texPack.scaleX, texPack.scaleY, texPack.scaleZ);
 
       // Compute smooth auto-orbit angle (or gentle front-facing pause on hover)
       let yaw: number;
@@ -1552,10 +1984,10 @@ class Product3DMockupEngine {
       // Subtle floating levitation synced to orbit
       const bobY = Math.sin(elapsedSec * 1.8 + target.phaseRad) * 0.022;
       activeRig.group.rotation.set(pitch, yaw, 0);
-      activeRig.group.position.y = -0.88 + bobY;
+      activeRig.group.position.y = activeRig.baseY * texPack.scaleY + bobY;
 
       if (this.shadowMesh) {
-        const shadowScale = 1 - bobY * 1.3;
+        const shadowScale = (1 - bobY * 1.3) * Math.min(1.18, Math.max(0.75, texPack.scaleX));
         this.shadowMesh.scale.set(shadowScale, shadowScale, 1);
       }
 
@@ -1570,8 +2002,18 @@ class Product3DMockupEngine {
 
       const deg = Math.round((((yaw * 180) / Math.PI) % 360 + 360) % 360);
       destCanvas.dataset.orbitDeg = String(deg);
+      destCanvas.dataset.shape = resolvedShape;
+      destCanvas.dataset.hasCustomBack = texPack.hasCustomBack ? '1' : '0';
       destCanvas.dataset.renderedOnce = '1';
       target.onFrameRendered?.(deg);
+      if (destCanvas.dataset.notifiedShape !== `${resolvedShape}:${texPack.detectedFromPhoto}`) {
+        destCanvas.dataset.notifiedShape = `${resolvedShape}:${texPack.detectedFromPhoto}`;
+        target.onShapeDetected?.({
+          shape: resolvedShape,
+          detectedFromPhoto: texPack.detectedFromPhoto,
+          aspect: texPack.aspect,
+        });
+      }
     }
 
     return renderedCount;

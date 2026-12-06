@@ -26,7 +26,7 @@ export const PeekingKittenButton: React.FC<PeekingKittenButtonProps> = ({
       : 'w-[84px] sm:w-[92px] md:w-[106px] bottom-[calc(100%-7px)] md:bottom-[calc(100%-9px)]';
 
   const petSrc =
-    pet === 'puppy' ? '/assets/peeking_puppy.png' : '/assets/peeking_kitten.png';
+    pet === 'puppy' ? '/assets/peeking_puppy.webp' : '/assets/peeking_kitten.webp';
 
   return (
     <div className={`relative inline-flex shrink-0 items-center justify-center overflow-visible ${className}`}>

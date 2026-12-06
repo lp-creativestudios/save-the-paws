@@ -20,14 +20,18 @@ export const SUB_CATEGORIES: SubCategory[] = [
 ];
 
 export const BRANDS = [
+  'Avant Furst',
   'Drools',
   'Farmina',
+  'Himalaya',
+  'Kitty Yums',
   'Me-O',
   'Pedigree',
   'Purina',
   'Royal Canin',
   'Sheba',
   'Signature',
+  'Temptations',
   'TopTail',
   'Whiskas',
 ] as const;
@@ -63,6 +67,7 @@ export interface StoreProduct {
   discountPercent?: number;
   seoMetaTitle?: string;
   seoMetaDescription?: string;
+  use3dMockup?: boolean;
 }
 
 export const STORE_PRODUCTS: StoreProduct[] = [
@@ -79,7 +84,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '4 kg Pack',
     description:
       'Complete and balanced daily nutrition for growing puppies with real chicken and egg as primary protein sources. Packed with essential amino acids, vitamins, and minerals for strong skeletal and muscle development.',
-    image: '/assets/products/dog-drools-focus-puppy.png',
+    image: '/assets/products/dog-drools-focus-puppy.webp',
     featured: true,
     rating: 4.8,
     reviewsCount: 342,
@@ -97,7 +102,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '10 kg Bag',
     description:
       'Formulated for adult dogs with optimal protein levels, antioxidants, and prebiotics for smooth digestion, immunity, and lean muscle maintenance.',
-    image: '/assets/products/dog-drools-focus-puppy.png',
+    image: '/assets/products/dog-drools-focus-puppy.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 215,
@@ -114,7 +119,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Pack',
     description:
       'Crafted for weaning puppies (below 3 months) and mother dogs. Kibbles easily rehydrate into a smooth porridge for smooth dietary transition.',
-    image: '/assets/products/dog-drools-focus-puppy.png',
+    image: '/assets/products/dog-drools-focus-puppy.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 178,
@@ -132,7 +137,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '600 g · 40 pcs',
     description:
       'Calcium- and phosphorus-enriched chew treats crafted to support strong teeth, healthy gums, and satisfying daily chewing for all breeds.',
-    image: '/assets/products/dog-drools-calcium-bone.png',
+    image: '/assets/products/dog-drools-calcium-bone.webp',
     featured: false,
     rating: 4.6,
     reviewsCount: 189,
@@ -150,7 +155,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.2 kg Pack',
     description:
       'Grain-conscious formulation tailored for developing kittens with real chicken, DHA for brain function, and essential taurine for vision.',
-    image: '/assets/products/cat-orijen-kitten.png',
+    image: '/assets/products/cat-orijen-kitten.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 94,
@@ -167,7 +172,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Bag',
     description:
       'Crunchy kibbles packed with real ocean fish flavor, essential fatty acids for a glossy coat, and urinary tract protection minerals.',
-    image: '/assets/products/cat-whiskas-ocean-fish.png',
+    image: '/assets/products/cat-whiskas-ocean-fish.webp',
     featured: true,
     rating: 4.7,
     reviewsCount: 278,
@@ -186,7 +191,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '2.5 kg Bag',
     description:
       'Grain-free Italian recipe with 98% animal protein from chicken, fibrous pumpkin for digestive health, and antioxidant-rich pomegranate.',
-    image: '/assets/products/dog-farmina-nd-pumpkin.png',
+    image: '/assets/products/dog-farmina-nd-pumpkin.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 162,
@@ -204,7 +209,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '2.5 kg Bag',
     description:
       'Low ancestral grain formula with grass-fed New Zealand lamb and antioxidant blueberries tailored for adult dogs with sensitive digestion.',
-    image: '/assets/products/dog-farmina-nd-pumpkin.png',
+    image: '/assets/products/dog-farmina-nd-pumpkin.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 140,
@@ -221,7 +226,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.5 kg Bag',
     description:
       'Specialized grain-free recipe for sterilized adult cats to maintain optimal body weight, urinary wellness, and lean muscle mass.',
-    image: '/assets/products/dog-farmina-nd-pumpkin.png',
+    image: '/assets/products/dog-farmina-nd-pumpkin.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 88,
@@ -238,7 +243,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.5 kg Bag',
     description:
       'Ultra-premium low-carbohydrate kitten dry food with high-grade chicken protein to support rapid growth and cognitive development.',
-    image: '/assets/products/cat-orijen-kitten.png',
+    image: '/assets/products/cat-orijen-kitten.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 112,
@@ -257,7 +262,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.2 kg Pack',
     description:
       'Complete and balanced nutrition fortified with Omega 3 & 6, taurine for sharp vision, and calcium for strong teeth and bones.',
-    image: '/assets/products/cat-whiskas-ocean-fish.png',
+    image: '/assets/products/cat-whiskas-ocean-fish.webp',
     featured: true,
     rating: 4.6,
     reviewsCount: 410,
@@ -275,7 +280,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.1 kg Pack',
     description:
       'Special formula for Persian cats featuring hairball control blend, glowing skin nutrients, and easy-to-crunch kibble structure.',
-    image: '/assets/products/cat-royal-canin-persian.png',
+    image: '/assets/products/cat-royal-canin-persian.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 195,
@@ -292,7 +297,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '60 g · 4 Tubes',
     description:
       'Lickable salmon purée treats packed with prebiotics and green tea extract for joyful bonding and effortless reward sessions.',
-    image: '/assets/products/cat-meo-creamy-salmon.png',
+    image: '/assets/products/cat-meo-creamy-salmon.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 520,
@@ -310,7 +315,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '60 g · 4 Tubes',
     description:
       'Savory gourmet cat treat puree made with real tuna and scallop extracts to stimulate appetite and provide hydration.',
-    image: '/assets/products/cat-meo-creamy-salmon.png',
+    image: '/assets/products/cat-meo-creamy-salmon.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 310,
@@ -327,7 +332,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.1 kg Pack',
     description:
       'High-protein weaning and growing kitten formula designed to support natural immunity and healthy neurological development.',
-    image: '/assets/products/cat-orijen-kitten.png',
+    image: '/assets/products/cat-orijen-kitten.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 145,
@@ -346,7 +351,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Pack',
     description:
       'Specialized starter nutrition for puppies up to 12 months with real chicken, milk protein, and DHA for strong teeth and active play.',
-    image: '/assets/products/dog-pedigree-gravy-box.png',
+    image: '/assets/products/dog-pedigree-gravy-box.webp',
     featured: true,
     rating: 4.7,
     reviewsCount: 612,
@@ -364,7 +369,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '10 kg Bag',
     description:
       'Complete daily meal containing quality proteins, dietary fiber, and essential fatty acids for shiny coat and digestive vitality.',
-    image: '/assets/products/dog-pedigree-gravy-box.png',
+    image: '/assets/products/dog-pedigree-gravy-box.webp',
     featured: false,
     rating: 4.6,
     reviewsCount: 520,
@@ -381,7 +386,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '270 g · 7 Sticks',
     description:
       'Scientifically proven X-shaped dental chews that reduce tartar buildup by up to 80% when fed daily to large dogs.',
-    image: '/assets/products/dog-pedigree-dentastix.png',
+    image: '/assets/products/dog-pedigree-dentastix.webp',
     featured: true,
     rating: 4.8,
     reviewsCount: 890,
@@ -399,7 +404,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '15 × 70 g Pouches',
     description:
       'Juicy wet dog food pouches made with real meat chunks in savory gravy, perfect as a meal topper or complete feast.',
-    image: '/assets/products/dog-pedigree-gravy-box.png',
+    image: '/assets/products/dog-pedigree-gravy-box.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 430,
@@ -416,7 +421,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '110 g · 7 Sticks',
     description:
       'Tailored daily dental chew sticks designed specifically for small adult dogs to clean hard-to-reach teeth and freshen breath.',
-    image: '/assets/products/dog-pedigree-dentastix.png',
+    image: '/assets/products/dog-pedigree-dentastix.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 340,
@@ -435,7 +440,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Pack',
     description:
       'Expertly tailored nutrition with real Australian chicken, natural fiber for firm stools, and essential vitamins for natural defenses.',
-    image: '/assets/products/dog-acana-prairie-poultry.png',
+    image: '/assets/products/dog-acana-prairie-poultry.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 205,
@@ -452,7 +457,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Pack',
     description:
       'High-energy puppy formulation rich in protein and calcium to support healthy bone growth, muscles, and brain development.',
-    image: '/assets/products/dog-drools-focus-puppy.png',
+    image: '/assets/products/dog-drools-focus-puppy.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 168,
@@ -469,7 +474,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.5 kg Bag',
     description:
       'Advanced scientific nutrition with real salmon as #1 ingredient, formulated to promote healthy skin, radiant coat, and hairball reduction.',
-    image: '/assets/products/cat-royal-canin-persian.png',
+    image: '/assets/products/cat-royal-canin-persian.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 134,
@@ -487,7 +492,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '12 × 85 g Pouches',
     description:
       'Irresistible tender meaty pieces in a delectable savory jelly that looks, smells, and tastes like home-cooked food.',
-    image: '/assets/products/cat-sheba-tuna-pouch.png',
+    image: '/assets/products/cat-sheba-tuna-pouch.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 290,
@@ -506,7 +511,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '4 kg Pack',
     description:
       'Formulated for large-breed adult dogs (15+ months) with glucosamine and chondroitin for bone and joint support plus highly digestible proteins.',
-    image: '/assets/products/dog-royal-canin-maxi.png',
+    image: '/assets/products/dog-royal-canin-maxi.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 740,
@@ -524,7 +529,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Pack',
     description:
       'Nutritional response solution adapted for mother dogs at the end of gestation and during lactation, and for weaning puppies up to 2 months.',
-    image: '/assets/products/dog-royal-canin-maxi.png',
+    image: '/assets/products/dog-royal-canin-maxi.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 310,
@@ -541,7 +546,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '2 kg Pack',
     description:
       'Tailored almond-shaped kibble for flat-faced adult Persian cats (1+ yr) with Omega 3 & 6 for long coat health and advanced hairball control.',
-    image: '/assets/products/cat-royal-canin-persian.png',
+    image: '/assets/products/cat-royal-canin-persian.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 920,
@@ -559,7 +564,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '2 kg Pack',
     description:
       'Second stage kitten food formulated with highly digestible proteins and prebiotics to support a developing digestive immune system.',
-    image: '/assets/products/cat-royal-canin-persian.png',
+    image: '/assets/products/cat-royal-canin-persian.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 480,
@@ -576,7 +581,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '2 kg Pack',
     description:
       'Tailored energy and nutrient balance for small-breed adult dogs (1-10 kg) with L-carnitine for metabolism and dental tartar reducers.',
-    image: '/assets/products/dog-royal-canin-maxi.png',
+    image: '/assets/products/dog-royal-canin-maxi.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 390,
@@ -595,7 +600,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '12 × 70 g Pouches',
     description:
       'Gourmet fine wet cat meals crafted with real tuna fillets in a rich, savory gravy designed for discerning adult felines.',
-    image: '/assets/products/cat-sheba-tuna-pouch.png',
+    image: '/assets/products/cat-sheba-tuna-pouch.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 512,
@@ -613,7 +618,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '70 g Single Pouch',
     description:
       'Single-serve premium wet pouch featuring tender chicken and tuna flakes in luscious gravy for superior hydration and taste.',
-    image: '/assets/products/cat-sheba-tuna-pouch.png',
+    image: '/assets/products/cat-sheba-tuna-pouch.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 220,
@@ -630,7 +635,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '4 Sticks · 48 g',
     description:
       'Luxurious snack treats designed to be hand-fed straight from the stick, fostering intimate bonding with your cat.',
-    image: '/assets/products/cat-meo-creamy-salmon.png',
+    image: '/assets/products/cat-meo-creamy-salmon.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 180,
@@ -647,7 +652,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '12 × 70 g Pouches',
     description:
       'Delicate salmon slices immersed in velvety smooth gravy to satisfy even the fussiest adult cats.',
-    image: '/assets/products/cat-sheba-tuna-pouch.png',
+    image: '/assets/products/cat-sheba-tuna-pouch.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 195,
@@ -666,7 +671,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '4 kg Bag',
     description:
       'Hypoallergenic grain-free formulation with real ocean fish, sweet potatoes, and omega fatty acids for sensitive adult dogs.',
-    image: '/assets/products/dog-acana-prairie-poultry.png',
+    image: '/assets/products/dog-acana-prairie-poultry.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 115,
@@ -683,7 +688,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Pack',
     description:
       'Holistic puppy nutrition combining tender chicken and easily digestible rice with added vitamins for strong immune defense.',
-    image: '/assets/products/dog-farmina-nd-pumpkin.png',
+    image: '/assets/products/dog-farmina-nd-pumpkin.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 98,
@@ -700,7 +705,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '85 g Pouch',
     description:
       'Crunchy outer pillows with a creamy tuna center designed to reward cats while helping reduce dental plaque.',
-    image: '/assets/products/cat-whiskas-temptations.png',
+    image: '/assets/products/cat-whiskas-temptations.webp',
     featured: false,
     rating: 4.6,
     reviewsCount: 140,
@@ -717,7 +722,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.5 kg Bag',
     description:
       'Premium salmon recipe formulated with natural dietary fibers to prevent hairballs and maintain urinary tract health.',
-    image: '/assets/products/cat-orijen-kitten.png',
+    image: '/assets/products/cat-orijen-kitten.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 165,
@@ -736,7 +741,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '250 ml Bottle',
     description:
       'Herbal anti-parasitic formula enriched with neem and eucalyptus to repel ticks and fleas while leaving coat lustrous and fragrant.',
-    image: '/assets/products/dog-himalaya-erina-coat.png',
+    image: '/assets/products/dog-himalaya-erina-coat.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 230,
@@ -754,7 +759,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '75 g Bar',
     description:
       'Gentle antiseptic bath bar formulated with pure aloe vera and neem extracts to soothe itchy skin and prevent bacterial infections.',
-    image: '/assets/products/dog-himalaya-fresh-coat.png',
+    image: '/assets/products/dog-himalaya-fresh-coat.webp',
     featured: false,
     rating: 4.6,
     reviewsCount: 180,
@@ -771,7 +776,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '150 ml Pump',
     description:
       'Waterless paw cleansing foam with built-in silicone soft brush to quickly wipe away mud, pollen, and bacteria after walks.',
-    image: '/assets/products/dog-drools-omega-coat.png',
+    image: '/assets/products/dog-drools-omega-coat.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 210,
@@ -789,7 +794,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '30 cm Wand',
     description:
       'Flexible fiberglass wand with natural feathers and bells to stimulate hunting reflexes and keep indoor cats agile.',
-    image: '/assets/products/cat-bark-butler-teaser.png',
+    image: '/assets/products/cat-bark-butler-teaser.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 155,
@@ -808,7 +813,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '3 kg Bag',
     description:
       'Complete and balanced adult cat nutrition featuring crunchy ocean-fish pockets enriched with essential vitamins, minerals, and taurine.',
-    image: '/assets/products/cat-whiskas-ocean-fish.png',
+    image: '/assets/products/cat-whiskas-ocean-fish.webp',
     featured: true,
     rating: 4.8,
     reviewsCount: 840,
@@ -826,7 +831,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '1.2 kg Pack',
     description:
       'Specially formulated for kittens aged 2-12 months with calcium and phosphorus for robust bone growth and playful energy.',
-    image: '/assets/products/cat-whiskas-ocean-fish.png',
+    image: '/assets/products/cat-whiskas-ocean-fish.webp',
     featured: false,
     rating: 4.9,
     reviewsCount: 420,
@@ -843,7 +848,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '12 × 85 g Pouches',
     description:
       'Succulent tuna pieces cooked in delicious gravy to provide essential hydration and complete daily nutrition for adult cats.',
-    image: '/assets/products/cat-sheba-tuna-pouch.png',
+    image: '/assets/products/cat-sheba-tuna-pouch.webp',
     featured: false,
     rating: 4.8,
     reviewsCount: 650,
@@ -860,7 +865,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '85 g Pouch',
     description:
       'Irresistible dual-texture cat treats with a crunchy outside and soft savoury salmon center at under 2 calories per treat.',
-    image: '/assets/products/cat-whiskas-temptations.png',
+    image: '/assets/products/cat-whiskas-temptations.webp',
     featured: true,
     rating: 4.9,
     reviewsCount: 780,
@@ -878,7 +883,7 @@ export const STORE_PRODUCTS: StoreProduct[] = [
     unit: '12 × 85 g Pouches',
     description:
       'Real fish chunks encased in glistening savory jelly to entice fussy eaters and ensure optimum urinary tract health.',
-    image: '/assets/products/cat-whiskas-ocean-fish.png',
+    image: '/assets/products/cat-whiskas-ocean-fish.webp',
     featured: false,
     rating: 4.7,
     reviewsCount: 310,
